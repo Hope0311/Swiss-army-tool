@@ -12,6 +12,10 @@ export interface ImageSettings {
   percent: number; maxW: number; maxH: number; exactW: number; exactH: number; lock: boolean; strip: boolean;
   toFolder: string;
 }
+export interface BinarizeSettings {
+  mode: "auto" | "manual"; threshold: number; invert: boolean; dither: boolean;
+  format: "png" | "jpg" | "webp" | "bmp" | "bmp1"; toFolder: string;
+}
 export interface PdfSettings {
   pageSize: "A4" | "Letter" | "fit"; orientation: "portrait" | "landscape" | "auto"; margin: number; dpi: number; format: "png" | "jpg";
   reduceDpi: number; reduceQuality: number; toFolder: string;
@@ -27,6 +31,8 @@ export interface Settings {
   disabledModules: string[];
   relationships: string[];
   image: ImageSettings;
+  /** Images ▸ Binarize mode; kept apart from `image` so Convert and Binarize never overwrite each other. */
+  binarize: BinarizeSettings;
   pdf: PdfSettings;
 }
 
@@ -44,6 +50,7 @@ export const defaultSettings = (): Settings => ({
     format: "jpg", quality: 85, resize: "none", percent: 50, maxW: 1920, maxH: 1080, exactW: 1920, exactH: 1080,
     lock: true, strip: true, toFolder: "",
   },
+  binarize: { mode: "auto", threshold: 128, invert: false, dither: false, format: "png", toFolder: "" },
   pdf: { pageSize: "A4", orientation: "portrait", margin: 10, dpi: 150, format: "png", reduceDpi: 110, reduceQuality: 0.6, toFolder: "" },
 });
 
@@ -72,6 +79,7 @@ function mergeSettings(raw: Partial<Settings>): Settings {
     ...d, ...raw,
     hotkeys: { ...d.hotkeys, ...(raw.hotkeys ?? {}) },
     image: { ...d.image, ...(raw.image ?? {}) },
+    binarize: { ...d.binarize, ...(raw.binarize ?? {}) },
     pdf: { ...d.pdf, ...(raw.pdf ?? {}) },
     disabledModules: Array.isArray(raw.disabledModules) ? raw.disabledModules.filter((k) => typeof k === "string") : [],
     relationships: raw.relationships?.length ? raw.relationships : d.relationships,

@@ -179,7 +179,7 @@
     <section class="card col">
       <h2>Default output folders</h2>
       <p class="muted small">Leave empty to save next to the original file.</p>
-      {#each [["PDF tools", "pdf"], ["Image converter", "image"]] as [label, key]}
+      {#each [["PDF tools", "pdf"], ["Image converter", "image"], ["Image black & white", "binarize"]] as [label, key]}
         <div class="row">
           <span style="width:140px">{label}</span>
           <input type="text" class="grow" readonly value={(db.settings as any)[key].toFolder || "Next to the original"} />

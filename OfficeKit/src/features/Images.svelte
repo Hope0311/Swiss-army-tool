@@ -5,12 +5,14 @@
   import { api, baseName, dirName, extOf, fmtSize, joinPath, msg, stemOf } from "../lib/ipc";
   import { db, saveSettings } from "../lib/data.svelte";
   import { drops, takeDrop, toast, fail } from "../lib/ui.svelte";
+  import Binarize from "./Binarize.svelte";
   import { convertInWorker, disposePool, poolSize } from "../lib/imagePool";
 
   const EXTS = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "heic", "heif"];
   interface Item { path: string; name: string; before: number; status: "queued" | "working" | "done" | "error"; out?: string; after?: number; error?: string; dims?: string }
 
   let items = $state<Item[]>([]);
+  let mode = $state<"convert" | "binarize">("convert");
   let running = $state(false);
   let cancel = false;
   const s = db.settings;
@@ -46,7 +48,7 @@
     if (typeof r === "string") db.settings.image.toFolder = r;
   }
 
-  $effect(() => { void drops.nonce; const p = takeDrop(); if (p) add(p); });
+  $effect(() => { if (mode !== "convert") return; void drops.nonce; const p = takeDrop(); if (p) add(p); });
   onMount(() => () => { cancel = true; disposePool(); });
 
   async function run() {
@@ -88,15 +90,24 @@
 
 <div class="page">
   <div class="page-head">
-    <h1>Image converter</h1>
+    <h1>{mode === "convert" ? "Image converter" : "Black & white"}</h1>
+    <div class="row">
+      <button class="chip" class:on={mode === "convert"} disabled={running} onclick={() => (mode = "convert")}>Convert</button>
+      <button class="chip" class:on={mode === "binarize"} disabled={running} onclick={() => (mode = "binarize")}>Binarize</button>
+    </div>
+    {#if mode === "convert"}
     <span class="muted small">PNG · JPG · WebP · BMP · GIF · HEIC/HEIF → PNG, JPG or WebP</span>
     <div class="right row">
       <button onclick={pickFiles}>Add pictures…</button>
       <button onclick={pickFolder}>Add a folder…</button>
       {#if items.length && !running}<button class="ghost" onclick={() => (items = [])}>Clear list</button>{/if}
     </div>
+    {/if}
   </div>
 
+  {#if mode === "binarize"}
+    <Binarize />
+  {:else}
   <div class="layout">
     <section class="col" style="min-height:0">
       {#if !items.length}
@@ -182,6 +193,7 @@
       </div>
     </aside>
   </div>
+  {/if}
 </div>
 
 <style>

@@ -17,9 +17,9 @@
     { id: "merge", label: "Merge", comp: Merge },
     { id: "organise", label: "Organise pages", comp: Organise },
     { id: "split", label: "Split / extract", comp: Split },
-    { id: "images2pdf", label: "Pictures → PDF", comp: ImagesToPdf },
-    { id: "pdf2images", label: "PDF → pictures", comp: PdfToImages },
-    { id: "pdf2excel", label: "PDF → Excel", comp: PdfToExcel },
+    { id: "images2pdf", label: "Pictures to PDF", comp: ImagesToPdf },
+    { id: "pdf2images", label: "PDF to pictures", comp: PdfToImages },
+    { id: "pdf2excel", label: "PDF to Excel", comp: PdfToExcel },
     { id: "reduce", label: "Reduce size", comp: Reduce },
   ];
 
@@ -53,7 +53,7 @@
   </div>
   <div class="body scroll">
     {#key tab}
-      {#if Active}<Active {incoming} onconsumed={() => (incoming = [])} />{:else}<p class="muted">All PDF tools are switched off. Turn some on in Settings → Features.</p>{/if}
+      {#if Active}<Active {incoming} onconsumed={() => (incoming = [])} />{:else}<p class="muted">All PDF tools are switched off. Turn some on in Settings, then Features.</p>{/if}
     {/key}
   </div>
 </div>

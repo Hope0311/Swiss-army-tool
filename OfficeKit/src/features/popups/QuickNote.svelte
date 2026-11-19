@@ -53,5 +53,5 @@
 <style>
   .wrap { display: flex; flex-direction: column; height: 100%; }
   textarea { flex: 1; border: none; border-radius: 0; resize: none; padding: 16px; font-size: 15px; box-shadow: none !important; background: var(--panel); }
-  .foot { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--border); background: var(--panel-2); }
+  .foot { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-top: 1px solid var(--border); background: var(--panel-2); }
 </style>

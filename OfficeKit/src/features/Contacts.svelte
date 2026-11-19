@@ -65,7 +65,7 @@
     if (!text) { toast(`No ${what} saved for this contact.`, { error: true }); return; }
     try { await api.copy(text); toast(`Copied ${what}.`); } catch (e) { fail(e); }
   }
-  const card = (c: Contact) => [c.name, [c.title, c.company].filter(Boolean).join(", ")].filter(Boolean).join(" — ");
+  const card = (c: Contact) => [c.name, [c.title, c.company].filter(Boolean).join(", ")].filter(Boolean).join(", ");
 
   async function importCsv() {
     try {
@@ -92,7 +92,7 @@
   async function saveTemplateCsv() {
     try {
       const p = await save({ defaultPath: "OfficeKit-contacts-template.csv", filters: [{ name: "CSV", extensions: ["csv"] }] });
-      if (p) { await api.writeFile(p, new TextEncoder().encode(csvTemplate())); toast("Template saved — fill it in Excel, then Import."); }
+      if (p) { await api.writeFile(p, new TextEncoder().encode(csvTemplate())); toast("Template saved. Fill it in Excel, then Import."); }
     } catch (e) { fail(e); }
   }
   async function saveRels() {
@@ -147,13 +147,13 @@
         <div class="item" class:sel={editing?.id === c.id} role="button" tabindex="0" onclick={() => edit(c)} onkeydown={(e) => e.key === "Enter" && edit(c)}>
           <div class="grow">
             <div class="row"><strong>{@html highlight(c.name || c.email, query)}</strong>{#if c.relationship}<span class="badge">{c.relationship}</span>{/if}</div>
-            <div class="muted small ellipsis">{[c.title, c.company, c.department].filter(Boolean).join(" · ")}</div>
-            <div class="muted small ellipsis">{[c.email, c.phone].filter(Boolean).join(" · ")}</div>
+            <div class="muted small ellipsis">{[c.title, c.company, c.department].filter(Boolean).join(", ")}</div>
+            <div class="muted small ellipsis">{[c.email, c.phone].filter(Boolean).join(", ")}</div>
           </div>
           <div class="row acts">
             <button class="icon ghost" title="Copy email" onclick={(e) => { e.stopPropagation(); copy(c.email, "email"); }}><Copy size={15} /></button>
             <button class="icon ghost" title="Copy phone" onclick={(e) => { e.stopPropagation(); copy(c.phone, "phone number"); }}><Phone size={15} /></button>
-            <button class="icon ghost" title="Copy “name — title, company”" onclick={(e) => { e.stopPropagation(); copy(card(c), "name & title"); }}><User size={15} /></button>
+            <button class="icon ghost" title="Copy “name, title, company”" onclick={(e) => { e.stopPropagation(); copy(card(c), "name & title"); }}><User size={15} /></button>
             <button class="icon ghost" title="Write an email" disabled={!c.email} onclick={(e) => { e.stopPropagation(); api.mailto(c.email).catch(fail); }}><Mail size={15} /></button>
           </div>
         </div>
@@ -185,7 +185,7 @@
           </div>
         </label>
         {#if editRels}
-          <div class="col card" style="padding:10px">
+          <div class="col rels">
             <span class="muted small">One option per line.</span>
             <textarea rows="6" bind:value={relText}></textarea>
             <div class="row"><button class="primary" onclick={saveRels}>Save options</button><button onclick={() => (editRels = false)}>Cancel</button></div>
@@ -207,11 +207,13 @@
 </div>
 
 <style>
-  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; gap: 14px; }
-  .body.two { grid-template-columns: 1fr 360px; }
-  .listbox { padding: 6px; }
-  .panel { display: flex; flex-direction: column; gap: 10px; }
-  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
+  .body.two { grid-template-columns: minmax(0, 1fr) 360px; }
+  .listbox { padding: 8px; }
+  .panel { display: flex; flex-direction: column; gap: 12px; }
+  .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-3); }
   .acts { opacity: 0.35; }
   .item:hover .acts, .item.sel .acts { opacity: 1; }
+  .rels { padding: var(--s-3); background: var(--panel-2); border-radius: var(--radius-sm); }
+  .rels { padding: var(--s-3); background: var(--panel-2); border-radius: var(--radius-sm); }
 </style>

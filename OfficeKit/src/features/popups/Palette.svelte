@@ -71,7 +71,7 @@
       const minutes = u.startsWith("s") ? n / 60 : u.startsWith("h") ? n * 60 : n;
       const label = m[3].trim();
       const nice = u.startsWith("s") ? `${n} second` : u.startsWith("h") ? `${n} hour` : `${n} minute`;
-      out.push({ key: "do-timer", group: "Do it", title: `Start a ${nice} timer${label ? ` — ${label}` : ""}`, hint: "Enter",
+      out.push({ key: "do-timer", group: "Do it", title: `Start a ${nice} timer${label ? `: ${label}` : ""}`, hint: "Enter",
         run: async () => { await api.createTimer(label, minutes); return "Timer started"; } });
     }
     if ((m = text.match(/^(?:r|remind)\s+(.+)$/i))) {
@@ -105,12 +105,12 @@
         s: text ? fuzzy(text, `${c.name} ${c.company} ${c.department} ${c.title} ${c.relationship} ${c.phone} ${c.email} ${c.remark}`) : -1,
         item: {
           key: "c-" + c.id, group: "Contacts", title: c.name || c.email,
-          sub: [c.title, c.company, c.email, c.phone].filter(Boolean).join(" · "),
-          hint: "Enter copy email · Ctrl+Enter copy phone · Shift+Enter write email · Alt+Enter copy name & title",
+          sub: [c.title, c.company, c.email, c.phone].filter(Boolean).join(", "),
+          hint: "Enter copies the email, Ctrl+Enter the phone, Shift+Enter writes an email, Alt+Enter copies name and title",
           run: async (mod) => {
             if (mod === "ctrl") return c.phone ? copy("phone", c.phone) : "No phone number saved";
             if (mod === "shift") { if (!c.email) return "No email saved"; await api.mailto(c.email); return ""; }
-            if (mod === "alt") return copy("name & title", [c.name, [c.title, c.company].filter(Boolean).join(", ")].filter(Boolean).join(" — "));
+            if (mod === "alt") return copy("name & title", [c.name, [c.title, c.company].filter(Boolean).join(", ")].filter(Boolean).join(", "));
             if (c.email) return copy("email", c.email);
             if (c.phone) return copy("phone", c.phone);
             return copy("name", c.name);
@@ -134,7 +134,7 @@
             if (db.settings.richCopy) await api.copyHtml(toHtml(body), body); else await api.copy(body);
             const rec = db.templates.find((x) => x.id === t.id);
             if (rec) { rec.used++; rec.lastUsed = Date.now(); await saveTemplates(); }
-            return "Copied — paste with Ctrl+V";
+            return "Copied. Paste with Ctrl+V";
           },
         } as Item,
       };
@@ -157,7 +157,7 @@
     // Files in pinned folders
     for (const f of fileHits) {
       out.push({ key: "file-" + f.path, group: "Files", title: f.name, sub: f.folder,
-        hint: "Enter open · Shift+Enter show in folder · Ctrl+Enter copy path",
+        hint: "Enter opens, Shift+Enter shows in folder, Ctrl+Enter copies the path",
         run: async (mod) => {
           if (mod === "shift") { await api.reveal(f.path); return ""; }
           if (mod === "ctrl") { await api.copy(f.path); return "Copied path"; }
@@ -228,13 +228,13 @@
       <div class="empty"><strong>Nothing found.</strong>Try a name, a company or a file name.</div>
     {/each}
   </div>
-  <div class="foot muted small ellipsis">{items[sel]?.hint ?? "↑ ↓ to move · Enter to choose · Esc to close"}</div>
+  <div class="foot muted small ellipsis">{items[sel]?.hint ?? "Up and down to move, Enter to choose, Esc to close"}</div>
 {/if}
 
 <style>
   .top { padding: 12px; border-bottom: 1px solid var(--border); }
-  .body { flex: 1; padding: 4px 6px 6px; }
-  .gname { padding: 8px 10px 2px; text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; }
-  .foot { padding: 7px 14px; border-top: 1px solid var(--border); background: var(--panel-2); }
+  .body { flex: 1; padding: 4px 8px 8px; }
+  .gname { padding: var(--s-2) var(--s-3) 2px; font-size: var(--t-xs); }
+  .foot { padding: 8px 16px; border-top: 1px solid var(--border); background: var(--panel-2); }
   .flash { margin: auto; font-size: 17px; font-weight: 600; color: var(--ok); padding: 0 20px; text-align: center; }
 </style>

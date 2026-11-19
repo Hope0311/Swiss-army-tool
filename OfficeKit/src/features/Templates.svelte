@@ -151,7 +151,7 @@
           <div class="item" class:sel={selId === t.id} role="button" tabindex="0" onclick={() => select(t.id)} onkeydown={(e) => e.key === "Enter" && select(t.id)}>
             <div class="grow">
               <div class="ellipsis"><strong>{@html highlight(t.title, query)}</strong></div>
-              <div class="muted small ellipsis">{t.category || "No category"}{t.keyword ? ` · ${t.keyword}` : ""}{t.used ? ` · used ${t.used}×` : ""}</div>
+              <div class="muted small ellipsis">{[t.category || "No category", t.keyword, t.used ? `used ${t.used} times` : ""].filter(Boolean).join(", ")}</div>
             </div>
           </div>
         {:else}
@@ -196,11 +196,11 @@
 </div>
 
 <style>
-  .split { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 1fr; gap: 14px; }
-  .side { display: flex; flex-direction: column; gap: 10px; padding: 10px; min-height: 0; }
-  .edit { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
-  .grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; }
+  .split { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
+  .side { display: flex; flex-direction: column; gap: 12px; padding: 12px; min-height: 0; }
+  .edit { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; }
+  .grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
   .body { min-height: 150px; flex: 1; font-size: 14.5px; }
-  .preview { margin: 0; padding: 10px; background: var(--panel-2); border-radius: 8px; white-space: pre-wrap; font: inherit; max-height: 150px; overflow: auto; }
-  code { background: var(--panel-2); padding: 0 5px; border-radius: 4px; }
+  .preview { margin: 0; padding: 12px; background: var(--panel-2); border-radius: 8px; white-space: pre-wrap; font: inherit; max-height: 150px; overflow: auto; }
+  code { background: var(--panel-2); padding: 0 4px; border-radius: 4px; }
 </style>

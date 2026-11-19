@@ -41,16 +41,27 @@
 </nav>
 
 <style>
-  nav { width: 58px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 4px; flex-shrink: 0; }
-  .nav { position: relative; width: 42px; height: 42px; padding: 0; border: none; background: transparent; border-radius: 10px; color: var(--muted); }
-  .nav:hover { background: var(--panel-2); color: var(--text); }
-  .nav.on { background: var(--accent-soft); color: var(--accent); }
-  .nav.drop { outline: 2px solid var(--accent); background: var(--accent-soft); color: var(--accent); }
+  nav { width: 60px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding: var(--s-3) 0; gap: var(--s-1); }
+  .nav {
+    position: relative; width: 44px; height: 44px; padding: 0; border: none; background: transparent; border-radius: var(--radius); color: var(--muted); box-shadow: none;
+    transition: background-color var(--dur-micro) var(--ease), color var(--dur-micro) var(--ease), transform var(--dur-micro) var(--ease);
+  }
+  .nav:hover:not(:disabled) { background: var(--panel-2); color: var(--text); border-color: transparent; }
+  .nav:active:not(:disabled) { transform: scale(0.92); }
+  .nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .nav.on { background: var(--accent-soft); color: var(--accent-ink); }
+  .nav::before {
+    content: ""; position: absolute; left: -8px; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent);
+    transform: scaleY(0); transition: transform var(--dur-short) var(--ease);
+  }
+  .nav.on::before { transform: scaleY(1); }
+  .nav.drop { outline: 2px solid var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
   .nav:nth-last-child(1) { margin-top: auto; }
   .nav::after {
-    content: attr(data-label); position: absolute; left: 50px; top: 50%; transform: translateY(-50%);
-    background: var(--text); color: var(--bg); padding: 4px 9px; border-radius: 6px; font-size: 12.5px;
-    white-space: pre; opacity: 0; pointer-events: none; transition: opacity 0.12s; z-index: 40;
+    content: attr(data-label); position: absolute; left: 54px; top: 50%; transform: translateY(-50%);
+    background: var(--text); color: var(--bg); padding: var(--s-1) var(--s-2); border-radius: var(--s-2); font-size: var(--t-sm);
+    white-space: pre; opacity: 0; pointer-events: none; transition: opacity var(--dur-micro) var(--ease); z-index: 40;
   }
   .nav:hover::after { opacity: 1; transition-delay: 0.35s; }
+  @media (prefers-reduced-motion: reduce) { .nav, .nav::before, .nav::after { transition: none; } }
 </style>

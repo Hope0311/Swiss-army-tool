@@ -131,13 +131,13 @@
 
     <section class="card col">
       <h2>Features</h2>
-      <p class="muted small">Switch off what you don't use. A hidden feature is never loaded, so it adds nothing to start-up time. Your data is kept and comes back if you switch it on again.</p>
+      <p class="muted small">Switch off what you don’t use. A hidden feature is never loaded, so it adds nothing to start-up time. Your data is kept and comes back if you switch it on again.</p>
       {#each MODULES as m (m.key)}
         <label class="check" style:margin-left={m.parent ? "26px" : "0"} style:opacity={m.parent && !isOn(db.settings.disabledModules, m.parent) ? 0.5 : 1}>
           <input type="checkbox" checked={isOn(db.settings.disabledModules, m.key)}
             disabled={!!m.parent && !isOn(db.settings.disabledModules, m.parent)}
             onchange={(e) => toggleModule(m.key, e.currentTarget.checked)} />
-          <span><strong>{m.label}</strong> <span class="muted small">— {m.blurb}</span></span>
+          <span><strong>{m.label}</strong> <span class="muted small">{m.blurb}</span></span>
         </label>
       {/each}
     </section>
@@ -191,7 +191,7 @@
 
     <section class="card col">
       <h2>About</h2>
-      <p class="muted small">OfficeKit works completely offline — it never connects to the internet, and has no analytics or updater.</p>
+      <p class="muted small">OfficeKit works completely offline. It never connects to the internet, and has no analytics or updater.</p>
     </section>
   </div>
 </div>

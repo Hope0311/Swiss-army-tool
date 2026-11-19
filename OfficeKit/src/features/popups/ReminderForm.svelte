@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AlarmClock from "lucide-svelte/icons/alarm-clock";
   import { api, msg, type Repeat } from "../../lib/ipc";
   import { parseReminder, describeDue } from "../../lib/reminderParser";
   import { autofocus } from "../../lib/util";
@@ -44,9 +45,9 @@
   <input use:autofocus type="text" bind:value={input} placeholder='e.g. "in 20m check booking", "3pm call Ahmad", "tomorrow 9am send report"' />
   <div class="row wrap">
     {#if due}
-      <span class="badge ok-badge">⏰ {describeDue(due)}</span>
+      <span class="badge ok-badge"><AlarmClock size={13} /> {describeDue(due)}</span>
     {:else if input.trim()}
-      <span class="muted small">No time found — pick one:</span>
+      <span class="muted small">No time found. Pick one:</span>
       {#if !parsed.day}
         <select bind:value={pickDay} style="width:auto"><option value="today">Today</option><option value="tomorrow">Tomorrow</option></select>
       {/if}
@@ -68,7 +69,7 @@
 </div>
 
 <style>
-  .form { display: flex; flex-direction: column; gap: 10px; }
-  .compact { padding: 14px 16px; }
-  .ok-badge { background: var(--accent-soft); color: var(--accent); font-size: 13px; padding: 3px 10px; }
+  .form { display: flex; flex-direction: column; gap: 12px; }
+  .compact { padding: 16px 16px; }
+  .ok-badge { display: inline-flex; align-items: center; gap: var(--s-1); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-sm); padding: var(--s-1) var(--s-3); }
 </style>

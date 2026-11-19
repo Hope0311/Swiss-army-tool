@@ -61,7 +61,7 @@
 
 <style>
   .wrap { height: 100%; display: grid; place-items: center; padding: 20px; }
-  .box { width: min(560px, 100%); display: flex; flex-direction: column; gap: 18px; padding: 28px; }
+  .box { width: min(560px, 100%); display: flex; flex-direction: column; gap: 16px; padding: 28px; }
   section { display: flex; flex-direction: column; gap: 8px; }
-  .keys { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; align-items: center; }
+  .keys { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: center; }
 </style>

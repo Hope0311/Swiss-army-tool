@@ -131,7 +131,7 @@
     <section class="col scroll">
       <div class="card">
         <h2>Timers</h2>
-        <input type="text" placeholder="Label (optional) — e.g. Tea" bind:value={label} />
+        <input type="text" placeholder="Label (optional), e.g. Tea" bind:value={label} />
         <div class="row wrap" style="margin-top:8px">
           {#each [5, 10, 15, 25, 30, 60] as m}<button onclick={() => start(m)}>{m} min</button>{/each}
         </div>
@@ -158,7 +158,7 @@
           </div>
         </div>
       {:else}
-        <div class="empty">No timers running.<br />Press a preset above to start one — it keeps running when the window is hidden.</div>
+        <div class="empty">No timers running.<br />Press a preset above to start one. It keeps running when the window is hidden.</div>
       {/each}
     </section>
   </div>

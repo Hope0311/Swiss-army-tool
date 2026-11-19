@@ -58,7 +58,7 @@
         <div class="item mrow" style="cursor:grab">
           <GripVertical size={16} />
           <span class="badge">{i + 1}</span>
-          <div class="grow"><div class="ellipsis" title={f.path}>{f.name}</div><div class="muted small">{f.pages} pages · {fmtSize(f.bytes.byteLength)}</div></div>
+          <div class="grow"><div class="ellipsis" title={f.path}>{f.name}</div><div class="muted small">{f.pages} pages, {fmtSize(f.bytes.byteLength)}</div></div>
           <button class="icon ghost" disabled={i === 0} onclick={() => move(i, i - 1)} title="Move up"><ArrowUp size={15} /></button>
           <button class="icon ghost" disabled={i === files.length - 1} onclick={() => move(i, i + 1)} title="Move down"><ArrowDown size={15} /></button>
           <button class="icon ghost" onclick={() => (files = files.filter((x) => x !== f))} title="Remove"><X size={15} /></button>

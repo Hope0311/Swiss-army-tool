@@ -28,7 +28,7 @@
       if (db.settings.richCopy) await api.copyHtml(toHtml(text), text); else await api.copy(text);
       const t = db.templates.find((x) => x.id === tpl.id);
       if (t) { t.used += 1; t.lastUsed = Date.now(); await saveTemplates(); }
-      ondone("Copied — paste with Ctrl+V");
+      ondone("Copied. Paste with Ctrl+V");
     } catch (e) { error = typeof e === "string" ? e : "Couldn't copy to the clipboard."; }
   }
   function onkey(e: KeyboardEvent) {
@@ -38,7 +38,7 @@
 </script>
 
 <div class="fill" role="presentation" onkeydown={onkey}>
-  <div class="row"><h3>{tpl.title}</h3><span class="muted small right"><kbd>Tab</kbd> next field · <kbd>Enter</kbd> copy · <kbd>Esc</kbd> back</span></div>
+  <div class="row"><h3>{tpl.title}</h3><span class="muted small right"><kbd>Tab</kbd> next field, <kbd>Enter</kbd> copy, <kbd>Esc</kbd> back</span></div>
   <div class="grid">
     {#each fields as f, i}
       <label class="field">{f}
@@ -57,7 +57,7 @@
 </div>
 
 <style>
-  .fill { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; height: 100%; min-height: 0; }
+  .fill { display: flex; flex-direction: column; gap: 12px; padding: 16px 16px; height: 100%; min-height: 0; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
-  .preview { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px; background: var(--panel-2); border-radius: 8px; white-space: pre-wrap; font: inherit; }
+  .preview { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 12px; background: var(--panel-2); border-radius: 8px; white-space: pre-wrap; font: inherit; }
 </style>

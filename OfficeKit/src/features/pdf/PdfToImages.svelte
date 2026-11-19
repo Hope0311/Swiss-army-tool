@@ -65,8 +65,8 @@
         </label>
         <label class="field" style="width:190px">Detail (DPI)
           <select bind:value={db.settings.pdf.dpi}>
-            <option value={72}>72 — screen, small</option><option value={100}>100</option><option value={150}>150 — good for reading</option>
-            <option value={200}>200</option><option value={300}>300 — print quality</option><option value={600}>600 — very large</option>
+            <option value={72}>72, screen, small</option><option value={100}>100</option><option value={150}>150, good for reading</option>
+            <option value={200}>200</option><option value={300}>300, print quality</option><option value={600}>600, very large</option>
           </select>
         </label>
       </div>

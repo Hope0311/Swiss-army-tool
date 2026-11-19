@@ -29,7 +29,7 @@
 {#if src}
   <div class="card row">
     <strong class="ellipsis" title={src.path}>{src.name}</strong>
-    <span class="muted small">{src.pages} page{src.pages === 1 ? "" : "s"} · {fmtSize(src.bytes.byteLength)}</span>
+    <span class="muted small">{src.pages} page{src.pages === 1 ? "" : "s"}, {fmtSize(src.bytes.byteLength)}</span>
     <button class="right" onclick={pick} disabled={busy}>Choose another…</button>
   </div>
 {:else}

@@ -100,7 +100,7 @@
                 <td style="width:28px"><input type="checkbox" bind:checked={picked[f.name]} /></td>
                 <td class="ellipsis" title={fmtSize(f.size)}>{f.name}</td>
                 <td class:bad={p?.problem} class:chg={p?.changed && !p?.problem}>
-                  {#if p?.changed}{p.to}{#if p.problem} <span class="badge bad">{p.problem}</span>{/if}{:else}<span class="muted">—</span>{/if}
+                  {#if p?.changed}{p.to}{#if p.problem} <span class="badge bad">{p.problem}</span>{/if}{:else}<span class="muted">same name</span>{/if}
                 </td>
               </tr>
             {/each}
@@ -116,7 +116,7 @@
 </div>
 
 <style>
-  .wrapr { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px 1fr; gap: 14px; }
+  .wrapr { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: var(--s-4); }
   .opts { gap: 8px; min-height: 0; }
   .prev { min-height: 0; }
   .grow { flex: 1; min-height: 0; }

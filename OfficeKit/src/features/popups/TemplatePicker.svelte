@@ -32,7 +32,7 @@
       if (db.settings.richCopy) await api.copyHtml(toHtml(text), text); else await api.copy(text);
       const rec = db.templates.find((y) => y.id === t.id);
       if (rec) { rec.used += 1; rec.lastUsed = Date.now(); await saveTemplates(); }
-      finish("Copied — paste with Ctrl+V");
+      finish("Copied. Paste with Ctrl+V");
     } catch (e) { flash = typeof e === "string" ? e : "Couldn't copy."; }
   }
   function finish(msg: string) {
@@ -62,7 +62,7 @@
         </div>
       </div>
     {:else}
-      <div class="empty">{db.templates.length ? "No template matches." : "No templates yet — add some in the Templates screen."}</div>
+      <div class="empty">{db.templates.length ? "No template matches." : "No templates yet. Add some in the Templates screen."}</div>
     {/each}
   </div>
   <div class="foot muted small"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> use &amp; copy</span><span><kbd>Esc</kbd> close</span></div>
@@ -70,7 +70,7 @@
 
 <style>
   .top { padding: 12px; border-bottom: 1px solid var(--border); }
-  .list { flex: 1; padding: 6px; }
-  .foot { display: flex; gap: 16px; padding: 7px 14px; border-top: 1px solid var(--border); background: var(--panel-2); }
+  .list { flex: 1; padding: 8px; }
+  .foot { display: flex; gap: 16px; padding: 8px 16px; border-top: 1px solid var(--border); background: var(--panel-2); }
   .flash { margin: auto; font-size: 17px; font-weight: 600; color: var(--ok); }
 </style>

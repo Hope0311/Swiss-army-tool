@@ -42,7 +42,7 @@
       <div class="card a">
         <div class="txt selectable">{a.text}</div>
         <div class="muted small">
-          {#if a.kind === "reminder"}{now - a.due > 120000 ? "Missed · " : ""}{fmtWhen(a.due, now)}{:else}Timer finished{/if}
+          {#if a.kind === "reminder"}{now - a.due > 120000 ? "Missed: " : ""}{fmtWhen(a.due, now)}{:else}Timer finished{/if}
         </div>
         <div class="row wrap">
           {#if a.kind === "reminder"}
@@ -64,8 +64,8 @@
 
 <style>
   .wrap { height: 100%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; overflow: hidden; }
-  .head { padding: 10px 14px; background: var(--accent-soft); color: var(--accent); }
-  .list { flex: 1; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .head { padding: 12px 16px; background: var(--accent-soft); color: var(--accent); }
+  .list { flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .a { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
   .txt { font-size: 16px; font-weight: 600; word-break: break-word; }
 </style>

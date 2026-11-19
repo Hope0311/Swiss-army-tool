@@ -69,7 +69,7 @@
 <div class="col" style="min-height:0;flex:1">
   <div class="row">
     <button onclick={pick} disabled={busy}>Add pictures…</button>
-    <span class="muted small">JPG, PNG, WebP, BMP, GIF, HEIC · drag rows to set the page order</span>
+    <span class="muted small">JPG, PNG, WebP, BMP, GIF, HEIC. Drag rows to set the page order</span>
     {#if files.length}<button class="ghost right" onclick={() => { files = []; out = []; }}>Clear</button>{/if}
   </div>
 

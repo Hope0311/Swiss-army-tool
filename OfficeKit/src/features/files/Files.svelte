@@ -102,7 +102,7 @@
           <input bind:this={inputEl} type="search" placeholder="Find a file by name in your pinned folders…" bind:value={q} onkeydown={onkey} />
           <button class="icon" title="Re-scan pinned folders" onclick={async () => { await api.reindex(); status.indexing = true; }}><RefreshCw size={15} class={status.indexing ? "spin" : ""} /></button>
         </div>
-        <div class="muted small">{status.indexing ? "Scanning…" : `${status.count.toLocaleString()} files indexed`} · <kbd>Enter</kbd> open · <kbd>Shift+Enter</kbd> show in folder</div>
+        <div class="muted small">{status.indexing ? "Scanning…" : `${status.count.toLocaleString()} files indexed`}. <kbd>Enter</kbd> opens, <kbd>Shift+Enter</kbd> shows in folder</div>
         <div class="scroll list">
           {#each q.trim() ? hits : recent as f, i (f.path)}
             <div class="item" class:sel={q.trim() && i === sel} role="button" tabindex="-1" onmousemove={() => (sel = i)}
@@ -129,7 +129,8 @@
 </div>
 
 <style>
-  .two { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1.4fr; gap: 14px; }
+  .two { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: var(--s-4); }
   :global(.spin) { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { :global(.spin) { animation: none; } }
 </style>

@@ -20,6 +20,6 @@
 
 <style>
   .pad { padding: 0 0 8px; }
-  .pad h3 { padding: 14px 16px 0; }
+  .pad h3 { padding: 16px 16px 0; }
   .flash { margin: auto; font-size: 17px; font-weight: 600; color: var(--ok); }
 </style>

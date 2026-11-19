@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Folder from "lucide-svelte/icons/folder";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, joinPath, baseName } from "../../lib/ipc";
   import { db } from "../../lib/data.svelte";
@@ -70,14 +71,14 @@
 
   <div class="card scroll grow">
     {#if !folder}
-      <div class="empty"><strong>Tidy up a messy folder</strong>Choose a folder like Downloads. You'll see exactly what would move <em>before</em> anything changes, and you can undo it.</div>
+      <div class="empty"><strong>Tidy up a messy folder</strong>Choose a folder like Downloads. You’ll see exactly what would move <em>before</em> anything changes, and you can undo it.</div>
     {:else if scanned && !moves.length}
       <div class="empty"><strong>Nothing to tidy.</strong>This folder has no loose files.</div>
     {:else}
       {#each groups as [dir, list]}
-        <h3 style="margin:10px 0 4px">📁 {dir} <span class="badge">{list.length}</span></h3>
+        <h3 class="grp"><Folder size={15} /> {dir} <span class="badge">{list.length}</span></h3>
         {#each list.slice(0, 40) as m}
-          <div class="small ellipsis">{m.from}{m.to !== m.from ? `  →  ${m.to}` : ""}</div>
+          <div class="small ellipsis">{m.from}{m.to !== m.from ? ` (to ${m.to})` : ""}</div>
         {/each}
         {#if list.length > 40}<div class="muted small">…and {list.length - 40} more</div>{/if}
       {/each}
@@ -89,3 +90,7 @@
     <span class="muted small">Files are only moved into new sub-folders. Nothing is deleted or overwritten.</span>
   </div>
 </div>
+
+<style>
+  .grp { display: flex; align-items: center; gap: var(--s-2); margin: var(--s-3) 0 var(--s-1); }
+</style>

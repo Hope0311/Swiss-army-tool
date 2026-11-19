@@ -53,8 +53,8 @@
   {#if src}
     <div class="card col">
       <label class="check"><input type="radio" bind:group={mode} value="extract" /> <span><strong>Extract pages</strong> into one new PDF</span></label>
-      <label class="check"><input type="radio" bind:group={mode} value="ranges" /> <span><strong>Split by ranges</strong> — one PDF per range</span></label>
-      <label class="check"><input type="radio" bind:group={mode} value="every" /> <span><strong>Every N pages</strong> — a new PDF each time</span></label>
+      <label class="check"><input type="radio" bind:group={mode} value="ranges" /> <span><strong>Split by ranges</strong>: one PDF per range</span></label>
+      <label class="check"><input type="radio" bind:group={mode} value="every" /> <span><strong>Every N pages</strong>: a new PDF each time</span></label>
       <label class="check"><input type="radio" bind:group={mode} value="each" /> <span><strong>One PDF per page</strong></span></label>
 
       {#if mode === "extract" || mode === "ranges"}

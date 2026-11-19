@@ -38,12 +38,12 @@
 </script>
 
 <div class="th" bind:this={host} style="width:{size}px;height:{size}px">
-  {#if failed}<span class="muted small">Can't preview</span>{:else if !ready}<span class="muted small">…</span>{/if}
-  <canvas bind:this={canvas} bind:clientWidth={cw} bind:clientHeight={ch}
+  {#if failed}<span class="muted small">Can’t preview</span>{:else if !ready}<span class="muted small">…</span>{/if}
+  <canvas aria-hidden="true" bind:this={canvas} bind:clientWidth={cw} bind:clientHeight={ch}
     style="max-width:{size}px;max-height:{size}px;transform:rotate({rot}deg) scale({fit});display:{ready ? 'block' : 'none'}"></canvas>
 </div>
 
 <style>
-  .th { display: grid; place-items: center; overflow: hidden; background: var(--panel-2); border-radius: 6px; }
-  canvas { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); transition: transform 0.15s; pointer-events: none; background: #fff; }
+  .th { display: grid; place-items: center; overflow: hidden; background: var(--panel-2); border-radius: var(--s-2); }
+  canvas { box-shadow: 0 1px 4px var(--scrim); transition: transform var(--dur-short) var(--ease); pointer-events: none; background: var(--sheet); }
 </style>

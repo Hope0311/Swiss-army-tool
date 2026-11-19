@@ -39,7 +39,7 @@
     if (maxSide && Math.max(w, h) > maxSide) { const f = maxSide / Math.max(w, h); w = Math.max(1, Math.round(w * f)); h = Math.max(1, Math.round(h * f)); }
     const c = new OffscreenCanvas(w, h);
     const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "white"; ctx.fillRect(0, 0, w, h);
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bmp, 0, 0, w, h);
     bmp.close();
@@ -204,7 +204,7 @@
         {#if previewNote}<div class="note muted">{previewNote}</div>{/if}
         <div class="pair" style="transform:translate({panX}px,{panY}px) scale({zoom})">
           <figure><canvas bind:this={origCanvas}></canvas><figcaption>Original (grey)</figcaption></figure>
-          <figure><canvas bind:this={bwCanvas}></canvas><figcaption>Black &amp; white · cutoff {full ? thresholdFor(full, selected ?? undefined) : "—"}</figcaption></figure>
+          <figure><canvas bind:this={bwCanvas}></canvas><figcaption>Black &amp; white, cutoff {full ? thresholdFor(full, selected ?? undefined) : "none"}</figcaption></figure>
         </div>
         <div class="zoombar row" role="toolbar" tabindex="-1" onpointerdown={(e) => e.stopPropagation()}>
           <button class="ghost small" onclick={() => (zoom = Math.min(16, zoom * 1.3))}>＋</button>
@@ -223,7 +223,7 @@
             </button>
             <div class="ellipsis small" title={it.name}>{it.name}</div>
             <div class="small muted">
-              {#if it.status === "done"}Saved · {fmtSize(it.after ?? 0)} · cutoff {it.used}
+              {#if it.status === "done"}Saved, {fmtSize(it.after ?? 0)}, cutoff {it.used}
               {:else if it.status === "working"}Working…
               {:else if it.status === "error"}<span class="badge bad" title={it.error}>{it.error}</span>
               {:else if it.override !== undefined}Cutoff {it.override} (custom)
@@ -263,7 +263,7 @@
       <span class="muted small">Starts on the best cutoff for each picture. Move the slider to set your own for the whole batch.</span>
     {:else}
       <button onclick={() => (b.mode = "auto")}>Back to auto{suggested !== null ? ` (${suggested})` : ""}</button>
-      <span class="muted small">Your cutoff applies to every picture (except ones with their own). Darker than this → black.</span>
+      <span class="muted small">Your cutoff applies to every picture (except ones with their own). Anything darker than this turns black.</span>
     {/if}
     <label class="check"><input type="checkbox" bind:checked={b.invert} /> Invert (swap black and white)</label>
     <label class="check"><input type="checkbox" bind:checked={b.dither} /> Dither (halftone look, good for printing)</label>
@@ -276,7 +276,7 @@
       <option value="bmp">BMP (8-bit grey)</option>
       <option value="bmp1">BMP (true 1-bit)</option>
     </select>
-    {#if b.format === "bmp1"}<span class="muted small">Some viewers don't show 1-bit BMPs well.</span>{/if}
+    {#if b.format === "bmp1"}<span class="muted small">Some viewers don’t show 1-bit BMPs well.</span>{/if}
 
     <h2>Save to</h2>
     <label class="check"><input type="radio" checked={!b.toFolder} onchange={() => (b.toFolder = "")} /> Next to the originals</label>
@@ -292,22 +292,22 @@
 </div>
 
 <style>
-  .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 310px; gap: 14px; }
-  .opts { gap: 10px; min-height: 0; }
-  .opts h2 { margin: 6px 0 0; }
+  .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 312px; gap: var(--s-4); }
+  .opts { gap: var(--s-3); min-height: 0; }
+  .opts h2 { margin: var(--s-2) 0 0; }
   .grow { flex: 1; min-height: 0; }
   .sub { display: flex; align-items: center; gap: 12px; }
   .preview { position: relative; flex: 1; min-height: 160px; overflow: hidden; cursor: grab; touch-action: none; background: var(--bg-soft, transparent); }
   .pair { display: flex; gap: 12px; height: 100%; width: 100%; padding: 8px; box-sizing: border-box; transform-origin: center; }
   figure { margin: 0; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  figure canvas { max-width: 100%; max-height: calc(100% - 22px); object-fit: contain; image-rendering: auto; background: #fff; }
-  figcaption { font-size: 12px; color: var(--muted, #888); }
+  figure canvas { max-width: 100%; max-height: calc(100% - 22px); object-fit: contain; image-rendering: auto; background: var(--sheet); }
+  figcaption { font-size: var(--t-xs); color: var(--muted); }
   .note { position: absolute; inset: 0; display: grid; place-items: center; }
-  .zoombar { position: absolute; right: 8px; bottom: 8px; gap: 2px; background: var(--card, #fff); border-radius: 6px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; max-height: 38%; }
+  .zoombar { position: absolute; right: 8px; bottom: 8px; gap: 2px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--s-2); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--s-3); max-height: 38%; }
   .tile { padding: 8px; display: flex; flex-direction: column; gap: 4px; }
   .tile.sel { outline: 2px solid var(--accent); }
-  .thumb { height: 90px; display: grid; place-items: center; padding: 0; background: #fff; border: 1px solid var(--border, #ddd); }
+  .thumb { height: 90px; display: grid; place-items: center; padding: 0; background: var(--sheet); border: 1px solid var(--border); }
   .thumb img { max-width: 100%; max-height: 100%; }
   .menu { display: flex; flex-direction: column; gap: 4px; }
 </style>

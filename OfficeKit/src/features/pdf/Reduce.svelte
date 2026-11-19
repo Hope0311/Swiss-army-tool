@@ -46,10 +46,10 @@
       after = bytes.byteLength;
       if (bytes.byteLength >= src.bytes.byteLength) {
         note = `The reduced copy (${fmtSize(after)}) isn't smaller than the original (${fmtSize(src.bytes.byteLength)}), so nothing was saved. Try a lower detail or quality.`;
-        toast("That didn't make it smaller — nothing saved.", { error: true });
+        toast("That didn't make it smaller. Nothing saved.", { error: true });
       } else {
         out = [await saveNextTo(src.path, "_reduced.pdf", bytes)];
-        note = `${fmtSize(src.bytes.byteLength)} → ${fmtSize(after)} (${Math.round(100 - (100 * after) / src.bytes.byteLength)}% smaller)`;
+        note = `${fmtSize(src.bytes.byteLength)} to ${fmtSize(after)} (${Math.round(100 - (100 * after) / src.bytes.byteLength)}% smaller)`;
       }
     } catch (e) { fail(e); } finally { busy = false; }
   }
@@ -62,8 +62,8 @@
     <div class="card col">
       <label class="field" style="max-width:320px">Page detail
         <select bind:value={db.settings.pdf.reduceDpi}>
-          <option value={72}>72 DPI — smallest, blurry when zoomed</option><option value={96}>96 DPI</option>
-          <option value={110}>110 DPI — good for screens</option><option value={150}>150 DPI — good for printing</option>
+          <option value={72}>72 DPI, smallest, blurry when zoomed</option><option value={96}>96 DPI</option>
+          <option value={110}>110 DPI, good for screens</option><option value={150}>150 DPI, good for printing</option>
         </select>
       </label>
       <label class="field" style="max-width:320px">Picture quality: {Math.round(db.settings.pdf.reduceQuality * 100)}%

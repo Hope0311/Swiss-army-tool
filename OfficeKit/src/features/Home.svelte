@@ -62,7 +62,7 @@
       {#each upcoming as r (r.id)}
         <div class="line"><span class="grow ellipsis">{r.text}</span><span class="small" class:late={r.due < now}>{fmtWhen(r.due, now)}</span></div>
       {:else}<p class="muted">No reminders. Press <kbd>{db.settings.hotkeys.qreminder}</kbd> to add one.</p>{/each}
-      <button class="ghost" onclick={() => go("reminders")}>All reminders →</button>
+      <button class="ghost" onclick={() => go("reminders")}>See all reminders</button>
     </section>
 
     <section class="card">
@@ -70,7 +70,7 @@
       {#each running as t (t.id)}
         <div class="line"><span class="grow ellipsis">{t.label || (t.kind === "stopwatch" ? "Stopwatch" : "Timer")}{t.state === "paused" ? " (paused)" : ""}</span><strong class="mono">{fmtClock(left(t))}</strong></div>
       {:else}<p class="muted">None running.</p>{/each}
-      <button class="ghost" onclick={() => go("reminders")}>Timers →</button>
+      <button class="ghost" onclick={() => go("reminders")}>See timers</button>
     </section>
     {/if}
 
@@ -89,7 +89,7 @@
       {#each db.pins.folders as f (f)}
         <button class="line linkbtn" onclick={() => api.open(f).catch(fail)} title={f}><Folder size={14} /><span class="ellipsis">{baseName(f) || f}</span></button>
       {:else}<p class="muted">Add folders in Files for one-click access.</p>{/each}
-      <button class="ghost" onclick={() => go("files")}>Manage folders →</button>
+      <button class="ghost" onclick={() => go("files")}>Manage folders</button>
     </section>
     {/if}
 
@@ -107,13 +107,14 @@
 </div>
 
 <style>
-  .searchbox { display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; color: var(--muted); }
-  .searchbox input { border: none; box-shadow: none !important; background: transparent; padding: 13px 0; font-size: 15px; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-content: start; }
+  .searchbox { display: flex; align-items: center; gap: var(--s-3); padding: 0 var(--s-4); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 12px; color: var(--muted); box-shadow: var(--shadow-card); transition: border-color var(--dur-micro) var(--ease), box-shadow var(--dur-short) var(--ease); }
+  .searchbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); color: var(--accent); }
+  .searchbox input { border: none; box-shadow: none !important; background: transparent; padding: var(--s-3) 0; font-size: var(--t-lg); }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); align-content: start; }
   .wide { grid-column: 1 / -1; }
   .card { display: flex; flex-direction: column; gap: 4px; }
-  .line { display: flex; align-items: center; gap: 8px; padding: 5px 2px; }
-  .linkbtn { width: 100%; justify-content: flex-start; border: none; background: transparent; padding: 5px 6px; border-radius: 6px; }
+  .line { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) 2px; }
+  .linkbtn { width: 100%; justify-content: flex-start; border: none; background: transparent; padding: var(--s-1) var(--s-2); border-radius: var(--s-2); }
   .mono { font-variant-numeric: tabular-nums; }
   .late { color: var(--danger); }
   .card > .ghost { align-self: flex-start; margin-top: 4px; }

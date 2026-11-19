@@ -118,7 +118,7 @@
             onclick={() => open(n.file)} onkeydown={(e) => e.key === "Enter" && open(n.file)}>
             <div class="grow">
               <div class="row"><strong class="ellipsis">{@html highlight(noteTitle(n.content), query)}</strong>{#if pinned.has(n.file)}<Pin size={12} />{/if}</div>
-              <div class="muted small ellipsis">{fmtWhen(n.mtime)} · {n.content.replace(/\s+/g, " ").slice(0, 60)}</div>
+              <div class="muted small ellipsis">{fmtWhen(n.mtime)}, {n.content.replace(/\s+/g, " ").slice(0, 60)}</div>
             </div>
             {#if showTrash}
               <button class="icon ghost" title="Restore" onclick={(e) => { e.stopPropagation(); restore(n.file); }}><Undo2 size={15} /></button>
@@ -139,7 +139,7 @@
         <div class="empty"><strong>Nothing selected.</strong>Press <kbd>N</kbd> to start a note.</div>
       {:else}
         <div class="row">
-          <span class="muted small">{saved ? "Saved" : "Saving…"}{current ? ` · ${fmtWhen(current.mtime)}` : ""}</span>
+          <span class="muted small">{saved ? "Saved" : "Saving…"}{current ? `, ${fmtWhen(current.mtime)}` : ""}</span>
           <div class="right row">
             <button class="chip" class:on={preview} onclick={() => (preview = !preview)}><Eye size={14} /> Preview</button>
             {#if selected}
@@ -160,14 +160,14 @@
 </div>
 
 <style>
-  .split { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 1fr; gap: 14px; }
-  .side { display: flex; flex-direction: column; gap: 10px; padding: 10px; min-height: 0; }
+  .split { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 1fr; gap: var(--s-4); }
+  .side { display: flex; flex-direction: column; gap: 12px; padding: 12px; min-height: 0; }
   .editor { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 12px; }
   textarea { flex: 1; resize: none; border: none; box-shadow: none !important; background: transparent; font-size: 15px; padding: 4px; }
   .md { flex: 1; padding: 4px 8px; line-height: 1.6; }
-  .md :global(h1), .md :global(h2), .md :global(h3) { margin: 14px 0 6px; }
-  .md :global(code), .md :global(pre) { background: var(--panel-2); border-radius: 5px; padding: 1px 5px; }
-  .md :global(pre) { padding: 10px; overflow: auto; }
-  .md :global(blockquote) { margin: 6px 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
+  .md :global(h1), .md :global(h2), .md :global(h3) { margin: 16px 0 8px; }
+  .md :global(code), .md :global(pre) { background: var(--panel-2); border-radius: 5px; padding: 1px 4px; }
+  .md :global(pre) { padding: 12px; overflow: auto; }
+  .md :global(blockquote) { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
   .md :global(.link) { color: var(--accent); text-decoration: underline; }
 </style>

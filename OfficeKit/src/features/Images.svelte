@@ -96,7 +96,7 @@
       <button class="chip" class:on={mode === "binarize"} disabled={running} onclick={() => (mode = "binarize")}>Binarize</button>
     </div>
     {#if mode === "convert"}
-    <span class="muted small">PNG · JPG · WebP · BMP · GIF · HEIC/HEIF → PNG, JPG or WebP</span>
+    <span class="muted small">Reads PNG, JPG, WebP, BMP, GIF and HEIC. Saves PNG, JPG or WebP.</span>
     <div class="right row">
       <button onclick={pickFiles}>Add pictures…</button>
       <button onclick={pickFolder}>Add a folder…</button>
@@ -125,9 +125,9 @@
               {#each items as it (it.path)}
                 <tr>
                   <td class="ellipsis" style="max-width:260px" title={it.path}>{it.name}</td>
-                  <td>{it.before ? fmtSize(it.before) : "—"}</td>
+                  <td>{it.before ? fmtSize(it.before) : "none"}</td>
                   <td>
-                    {#if it.status === "done"}{fmtSize(it.after ?? 0)} <span class="muted small">{pct(it.after ?? 0, it.before)} · {it.dims}</span>
+                    {#if it.status === "done"}{fmtSize(it.after ?? 0)} <span class="muted small">{pct(it.after ?? 0, it.before)}, {it.dims}</span>
                     {:else if it.status === "working"}Working…
                     {:else if it.status === "error"}<span class="badge bad" title={it.error}>{it.error}</span>
                     {:else}<span class="muted">Waiting</span>{/if}
@@ -141,7 +141,7 @@
             </tbody>
           </table>
         </div>
-        {#if totalBefore}<div class="muted">Total: {fmtSize(totalBefore)} → <strong style="color:var(--text)">{fmtSize(totalAfter)}</strong> ({pct(totalAfter, totalBefore)})</div>{/if}
+        {#if totalBefore}<div class="muted">Total: {fmtSize(totalBefore)} down to <strong style="color:var(--text)">{fmtSize(totalAfter)}</strong> ({pct(totalAfter, totalBefore)})</div>{/if}
       {/if}
     </section>
 
@@ -178,7 +178,7 @@
       {/if}
 
       <label class="check"><input type="checkbox" bind:checked={db.settings.image.strip} /> Remove camera info &amp; location (metadata)</label>
-      {#if !db.settings.image.strip}<span class="muted small">Camera info is only kept for JPG → JPG.</span>{/if}
+      {#if !db.settings.image.strip}<span class="muted small">Camera info is only kept when a JPG stays a JPG.</span>{/if}
 
       <h2>Save to</h2>
       <label class="check"><input type="radio" checked={!db.settings.image.toFolder} onchange={() => (db.settings.image.toFolder = "")} /> Next to the originals</label>
@@ -197,8 +197,8 @@
 </div>
 
 <style>
-  .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 310px; gap: 14px; }
-  .opts { gap: 10px; min-height: 0; }
-  .opts h2 { margin: 6px 0 0; }
+  .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 312px; gap: var(--s-4); }
+  .opts { gap: var(--s-3); min-height: 0; }
+  .opts h2 { margin: var(--s-2) 0 0; }
   .grow { flex: 1; min-height: 0; }
 </style>

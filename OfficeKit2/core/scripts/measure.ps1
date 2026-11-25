@@ -11,7 +11,7 @@
 #   cargo build --profile fast --features tauri/custom-protocol     (quick)   or   npm run tauri build -- --no-bundle   (release)
 # Memory = private working set (Task Manager "Details" default), summed over the app + every msedgewebview2.exe under it.
 param(
-  [ValidateSet("nosy", "auto", "idle", "cold", "hotkey")][string]$Mode = "nosy",
+  [ValidateSet("show","nosy", "auto", "idle", "cold", "hotkey")][string]$Mode = "nosy",
   [switch]$Dummies, [switch]$Popup, [string]$Exe = "", [int]$IdleSecs = 8
 )
 $ErrorActionPreference = "Stop"
@@ -78,6 +78,20 @@ function Press($vks) {
   foreach ($k in ($vks | Sort-Object -Descending)) { [W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
 }
 
+if ($Mode -eq "show") {   # opens the sample module in the main window and saves a screenshot to test-run/show.png
+  $env:OK_AUTOTEST = "open:sample"; $env:OK_NOPOPUP = "1"; $env:OK_HOLD = "1"
+  $p, $sw = Start-App
+  Start-Sleep -Seconds 7
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  $b = [Windows.Forms.SystemInformation]::VirtualScreen
+  $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+  [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+  $bmp.Save("$run/show.png")
+  Stop-App $p
+  Write-Output "saved $run/show.png"
+  exit 0
+}
+
 if ($Mode -eq "nosy") {
   $env:OK_AUTOTEST = "nosy"; $env:OK_NOPOPUP = "1"
   $p, $sw = Start-App
@@ -137,7 +151,8 @@ if ($Mode -eq "hotkey") {
     Start-Sleep -Milliseconds 1500
   }
   Start-Sleep -Seconds 2
-  Get-Content $log | Where-Object { $_ -match "HOTKEY|POPUP-READY|SEARCH|STAGE|READY" }
+  # Timings come from the app itself (HOTKEY line = key press arrived; POPUP-SHOWN = window shown; POPUP-DRAWN = results on screen)
+  Get-Content $log | Where-Object { $_ -match "HOTKEY|POPUP|SEARCH|STAGE|READY|failed" }
   Stop-App $p
 }
 

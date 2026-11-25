@@ -63,6 +63,9 @@
     await tick();
     input?.focus();
     await run("");
+    await tick();
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    invoke("log_line", { msg: "POPUP-DRAWN" });
     const s = await invoke<{ autotest: boolean; theme: string }>("popup_state");
     document.documentElement.dataset.theme = s.theme;
     if (s.autotest && !benchDone) {

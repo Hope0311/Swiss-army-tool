@@ -25,7 +25,7 @@ pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
             // free the window and every module in it; do it off the UI thread
             std::thread::spawn(move || {
                 host::destroy_parent(&h, "main");
-                if let Some(w) = h.get_webview_window("main") {
+                if let Some(w) = h.get_window("main") {
                     let _ = w.destroy();
                 }
             });
@@ -38,7 +38,7 @@ pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
 pub fn show_main(app: &AppHandle) {
     let core = app.state::<Core>();
     lock(&core.host).show_on_ready = true;
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = app.get_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -46,7 +46,7 @@ pub fn show_main(app: &AppHandle) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        if app.get_webview_window("main").is_some() {
+        if app.get_window("main").is_some() {
             return;
         }
         if let Err(e) = create_main(&app) {

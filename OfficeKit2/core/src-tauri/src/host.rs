@@ -397,7 +397,7 @@ fn monitor_for(app: &AppHandle) -> Option<tauri::Monitor> {
 }
 
 pub fn ensure_popup(app: &AppHandle) -> Result<(), String> {
-    if app.get_webview_window("popup").is_some() {
+    if app.get_window("popup").is_some() {
         return Ok(());
     }
     let w = WebviewWindowBuilder::new(app, "popup", WebviewUrl::App("index.html?view=popup".into()))
@@ -420,7 +420,7 @@ pub fn ensure_popup(app: &AppHandle) -> Result<(), String> {
 }
 
 fn place_popup(app: &AppHandle, w: f64, h: f64) {
-    let Some(win) = app.get_webview_window("popup") else { return };
+    let Some(win) = app.get_window("popup") else { return };
     let _ = win.set_size(LogicalSize::new(w, h));
     if let Some(m) = monitor_for(app) {
         let s = m.scale_factor();
@@ -459,7 +459,7 @@ fn hide_popup_views(app: &AppHandle) {
 }
 
 pub fn hide_popup(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("popup") {
+    if let Some(w) = app.get_window("popup") {
         let _ = w.hide();
     }
     hide_popup_views(app);
@@ -474,10 +474,12 @@ pub fn show_search(app: &AppHandle) {
     lock(&app.state::<Core>().host).popup_mode = "search".into();
     place_popup(app, 680.0, 420.0);
     let _ = app.emit_to("popup", "popup-open", json!({ "mode": "search" }));
-    if let Some(w) = app.get_webview_window("popup") {
+    if let Some(w) = app.get_window("popup") {
         let _ = w.show();
         let _ = w.set_focus();
     }
+    let core = app.state::<Core>();
+    core.log(&format!("POPUP-SHOWN {:.1}", core.start.elapsed().as_secs_f64() * 1000.0));
 }
 
 /// Show a module's pop-up page in the pop-up window.
@@ -508,7 +510,7 @@ pub fn show_module_popup(app: &AppHandle, module: &str, popup: &str) -> Result<(
         let _ = wv.show();
     }
     let _ = app.emit_to("popup", "popup-open", json!({ "mode": "module", "label": label }));
-    if let Some(win) = app.get_webview_window("popup") {
+    if let Some(win) = app.get_window("popup") {
         let _ = win.show();
         let _ = win.set_focus();
     }

@@ -327,7 +327,7 @@ pub async fn app_ready(app: AppHandle, webview: Webview) -> Res<()> {
     let core = app.state::<Core>();
     core.log(&format!("SHELL-READY {:.0}", core.start.elapsed().as_secs_f64() * 1000.0));
     if lock(&core.host).show_on_ready {
-        if let Some(w) = app.get_webview_window("main") {
+        if let Some(w) = app.get_window("main") {
             let _ = w.show();
             let _ = w.set_focus();
         }

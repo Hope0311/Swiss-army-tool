@@ -90,8 +90,9 @@ pub fn start(app: AppHandle) {
 
         if let Some(id) = scenario.strip_prefix("open:") {
             let r = host::open_page(&app, id, None);
+            let _ = tauri::Emitter::emit_to(&app, "main", "navigate", json!({ "kind": "module", "id": id, "label": format!("mod-{id}") }));
             core.log(&format!("open {id}: {r:?}"));
-            sleep(9000);
+            sleep(if std::env::var("OK_HOLD").is_ok() { 25000 } else { 9000 });
             app.exit(0);
             return;
         }

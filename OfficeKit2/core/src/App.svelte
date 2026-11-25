@@ -118,6 +118,7 @@
         }
       }),
       listen("modules-changed", refresh),
+      listen("badges-changed", refresh),
       listen("core-settings-changed", refresh),
       listen<any>("toast", (e) => showToast(e.payload.text, e.payload.module)),
       listen<any>("module-unresponsive", async (e) => {
@@ -162,6 +163,7 @@
               >
                 <ModIcon data={m.iconData} />
                 <span class="label">{m.manifest.contributes.pages.length > 1 ? p.title : m.name}</span>
+                {#if i === 0 && st.badges?.[m.id]}<span class="count" title="Needs your attention">{st.badges[m.id]}</span>{/if}
                 {#if m.status === "off"}<small>off</small>{:else}<span class="dot" class:live={m.status === "on"} class:bad={m.status === "unresponsive"}></span>{/if}
               </button>
             {/each}
@@ -289,6 +291,19 @@
     margin-left: auto;
     font-size: 11px;
     color: var(--side-dim);
+  }
+  .count {
+    background: var(--primary);
+    color: var(--primary-text);
+    border-radius: 9px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    box-sizing: border-box;
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 18px;
+    text-align: center;
   }
   .dot {
     width: 7px;

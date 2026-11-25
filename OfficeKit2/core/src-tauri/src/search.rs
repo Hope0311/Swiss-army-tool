@@ -16,6 +16,9 @@ pub struct PublishedItem {
     pub subtitle: Option<String>,
     #[serde(default)]
     pub keywords: Option<Vec<String>>,
+    /// Open this module pop-up (instead of its main page) when the item is chosen.
+    #[serde(default)]
+    pub popup: Option<String>,
 }
 
 /// One searchable entry, with its text already lower-cased.
@@ -26,6 +29,7 @@ pub struct Entry {
     pub title: String,
     pub subtitle: String,
     pub hay: String,
+    pub popup: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -65,7 +69,8 @@ impl SearchIndex {
                     hay.push_str(&w.to_lowercase());
                 }
             }
-            out.push(Entry { kind: "item", id: it.id, title, subtitle, hay });
+            let popup = it.popup.filter(|p| crate::manifest::valid_id(p));
+            out.push(Entry { kind: "item", id: it.id, title, subtitle, hay, popup });
         }
         let n = out.len();
         self.published.insert(module.to_string(), out);
@@ -137,7 +142,7 @@ pub fn rank<'a>(entries: impl Iterator<Item = (&'a Entry, Option<&'a str>)>, que
 }
 
 pub fn make_entry(kind: &'static str, id: &str, title: &str, subtitle: &str) -> Entry {
-    Entry { kind, id: id.to_string(), title: title.to_string(), subtitle: subtitle.to_string(), hay: title.to_lowercase() }
+    Entry { kind, id: id.to_string(), title: title.to_string(), subtitle: subtitle.to_string(), hay: title.to_lowercase(), popup: None }
 }
 
 #[cfg(test)]
@@ -166,12 +171,12 @@ mod tests {
     #[test]
     fn publish_limits_and_lowercases() {
         let mut idx = SearchIndex::default();
-        let items: Vec<PublishedItem> = (0..5001).map(|i| PublishedItem { id: i.to_string(), title: format!("T{i}"), subtitle: None, keywords: None }).collect();
+        let items: Vec<PublishedItem> = (0..5001).map(|i| PublishedItem { id: i.to_string(), title: format!("T{i}"), subtitle: None, keywords: None, popup: None }).collect();
         assert!(idx.publish("m", items).is_err());
-        let ok = vec![PublishedItem { id: "1".into(), title: "Hello World".into(), subtitle: None, keywords: Some(vec!["Greeting".into()]) }];
+        let ok = vec![PublishedItem { id: "1".into(), title: "Hello World".into(), subtitle: None, keywords: Some(vec!["Greeting".into()]), popup: None }];
         assert_eq!(idx.publish("m", ok).unwrap(), 1);
         assert_eq!(idx.published["m"][0].hay, "hello world greeting");
-        assert!(idx.publish("m", vec![PublishedItem { id: "".into(), title: "x".into(), subtitle: None, keywords: None }]).is_err());
+        assert!(idx.publish("m", vec![PublishedItem { id: "".into(), title: "x".into(), subtitle: None, keywords: None, popup: None }]).is_err());
     }
 
     #[test]
@@ -179,7 +184,7 @@ mod tests {
         let mut idx = SearchIndex::default();
         for m in 0..4 {
             let items: Vec<PublishedItem> = (0..5000)
-                .map(|i| PublishedItem { id: i.to_string(), title: format!("Invoice {i} for customer {m}-{}", i * 7), subtitle: Some("x".into()), keywords: Some(vec!["acme".into()]) })
+                .map(|i| PublishedItem { id: i.to_string(), title: format!("Invoice {i} for customer {m}-{}", i * 7), subtitle: Some("x".into()), keywords: Some(vec!["acme".into()]), popup: None })
                 .collect();
             idx.publish(&format!("m{m}"), items).unwrap();
         }

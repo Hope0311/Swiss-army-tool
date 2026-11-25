@@ -38,6 +38,8 @@ export type CoreState = {
   theme: "system" | "light" | "dark";
   idleMinutes: number;
   modules: Mod[];
+  /** `ok.ui.badge`: module id -> number shown next to its sidebar entry */
+  badges: Record<string, number>;
   hotkeys: HotkeyRow[];
   active: { label: string; id: string } | null;
   autotest: boolean;

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const API_VERSION: u32 = 1;
-pub const PERMISSIONS: [&str; 5] = ["clipboard", "search", "files:pick", "files:save", "notify"];
+pub const PERMISSIONS: [&str; 7] = ["clipboard", "search", "files:pick", "files:save", "notify", "schedule", "email"];
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 
 /// What a permission means, in words a non-technical person understands.
@@ -23,6 +23,8 @@ pub fn permission_text(p: &str) -> &'static str {
         "files:pick" => "Ask you to choose files, then read the ones you choose",
         "files:save" => "Ask you where to save a file, then save it there",
         "notify" => "Show Windows notifications",
+        "schedule" => "Show reminders and alerts at times it sets, even when OfficeKit is in the background",
+        "email" => "Start an email in your email app",
         _ => "Unknown permission",
     }
 }
@@ -96,9 +98,21 @@ pub struct Setting {
     pub options: Vec<String>,
 }
 
+/// Data a module offers to other modules (after the user approves each one that wants it).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Share {
+    pub id: String,
+    /// In words a person understands: "names, companies and emails".
+    pub title: String,
+    pub fields: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Contributes {
+    #[serde(default)]
+    pub shares: Vec<Share>,
     #[serde(default)]
     pub pages: Vec<Page>,
     #[serde(default)]
@@ -126,8 +140,25 @@ pub struct Manifest {
     pub icon: Option<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
+    /// Data this module reads from another module, as "module/share" (each one is approved by the user like a permission).
+    #[serde(default)]
+    pub uses: Vec<String>,
     #[serde(default)]
     pub contributes: Contributes,
+}
+
+impl Manifest {
+    /// Everything the user is asked to approve: the permissions, then `uses:<module>/<share>` for each shared-data read.
+    pub fn grants(&self) -> Vec<String> {
+        self.permissions.iter().cloned().chain(self.uses.iter().map(|u| format!("uses:{u}"))).collect()
+    }
+}
+
+pub fn valid_share_ref(u: &str) -> bool {
+    match u.split_once('/') {
+        Some((m, s)) => valid_id(m) && valid_id(s),
+        None => false,
+    }
 }
 
 /// A module found on disk: either usable (`manifest` present) or broken (`error` present).
@@ -204,6 +235,42 @@ pub fn validate(m: &Manifest, folder_name: &str, dir: &Path, check_files: bool) 
         }
         if !seen.insert(p) {
             return Err(format!("The permission “{p}” is listed twice."));
+        }
+    }
+    if m.uses.len() > 8 {
+        return Err("It asks to read from too many other modules (the limit is 8).".into());
+    }
+    let mut seen_uses = HashSet::new();
+    for u in &m.uses {
+        if !valid_share_ref(u) {
+            return Err(format!("“{u}” in “uses” should look like module-id/share-id."));
+        }
+        if !seen_uses.insert(u) {
+            return Err(format!("“{u}” is listed twice in “uses”."));
+        }
+    }
+    if m.contributes.shares.len() > 8 {
+        return Err("It offers too many shared data sets (the limit is 8).".into());
+    }
+    let mut share_ids = HashSet::new();
+    for sh in &m.contributes.shares {
+        if !valid_id(&sh.id) {
+            return Err(format!("The shared data id “{}” isn't allowed. Use lowercase letters, digits and “-” only.", sh.id));
+        }
+        if !share_ids.insert(&sh.id) {
+            return Err(format!("Two shared data sets share the id “{}”.", sh.id));
+        }
+        if sh.title.trim().is_empty() || sh.title.len() > 100 {
+            return Err(format!("The shared data “{}” needs a title (up to 100 characters) that says what it contains.", sh.id));
+        }
+        if sh.fields.is_empty() || sh.fields.len() > 12 {
+            return Err(format!("The shared data “{}” needs between 1 and 12 fields.", sh.id));
+        }
+        let mut fs = HashSet::new();
+        for f in &sh.fields {
+            if f.is_empty() || f.len() > 24 || !f.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') || !fs.insert(f) {
+                return Err(format!("The field “{f}” of the shared data “{}” isn't allowed (lowercase letters, digits and “_”, no repeats).", sh.id));
+            }
         }
     }
     if let Some(icon) = &m.icon {

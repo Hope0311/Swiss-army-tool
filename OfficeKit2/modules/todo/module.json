@@ -1,0 +1,27 @@
+{
+  "id": "todo",
+  "name": "To-do",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "Ivan",
+  "description": "A simple task list: Today, Upcoming, All and Done. Ctrl+Alt+D to add a task from anywhere, or type “td send report fri” in Quick Search.",
+  "icon": "icon.svg",
+  "permissions": [
+    "schedule",
+    "search"
+  ],
+  "contributes": {
+    "pages": [
+      { "id": "main", "title": "To-do", "entry": "index.html" }
+    ],
+    "commands": [
+      { "id": "add-task", "title": "Add a task", "prefix": "td", "entry": "headless.html" }
+    ],
+    "hotkeys": [
+      { "id": "quick", "title": "Quick add a task", "default": "Ctrl+Alt+D", "popup": "quick" }
+    ],
+    "popups": [
+      { "id": "quick", "entry": "quick.html", "width": 560, "height": 170 }
+    ]
+  }
+}

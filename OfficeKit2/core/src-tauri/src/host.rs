@@ -353,6 +353,14 @@ pub fn send_to_all_modules(app: &AppHandle, name: &str, payload: Value) {
     }
 }
 
+/// Send an event to a module's open PAGES (not its pop-ups or hidden runs).
+pub fn send_to_module_pages(app: &AppHandle, module: &str, name: &str, payload: Value) {
+    let labels: Vec<String> = lock(&app.state::<Core>().host).views.iter().filter(|(_, v)| v.module == module && v.kind == Kind::Page).map(|(l, _)| l.clone()).collect();
+    for l in labels {
+        send_to_label(app, &l, name, payload.clone());
+    }
+}
+
 /// Send an event to every open webview of one module.
 pub fn send_to_module(app: &AppHandle, module: &str, name: &str, payload: Value) {
     let labels: Vec<String> = lock(&app.state::<Core>().host).views.iter().filter(|(_, v)| v.module == module).map(|(l, _)| l.clone()).collect();
@@ -434,8 +442,20 @@ fn ensure_bg_window(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| format!("Couldn't start the background page: {e}"))
 }
 
-/// Typed command ("n buy toner" + Enter): run it in a hidden page of the module, no window shown. The module calls
-/// `ok.done()` when finished; after 10 seconds the core closes it anyway.
+/// Start a hidden page of a module and give it one event. The page calls `ok.done()` when finished; after 10 seconds the
+/// core closes it anyway. `entry` is the page to run (a command's hidden page, or the module's first page).
+fn spawn_headless(app: &AppHandle, module: &str, entry: &str, event: &str, payload: Value) -> Result<(), String> {
+    let core = app.state::<Core>();
+    ensure_bg_window(app)?;
+    let label = format!("{LABEL_PREFIX}{module}_h_{}", HEADLESS_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    build_view(app, &label, module, entry, "bg", 0.0, 0.0, 400.0, 300.0)?;
+    lock(&core.host).views.insert(label.clone(), new_view(module, Kind::Headless, "bg", false));
+    core.log(&format!("HEADLESS-START {label} {:.1}", core.start.elapsed().as_secs_f64() * 1000.0));
+    send_to_label(app, &label, event, payload);
+    Ok(())
+}
+
+/// Typed command ("n buy toner" + Enter): run it in a hidden page of the module, no window shown.
 pub fn run_headless(app: &AppHandle, module: &str, command_id: &str, text: String) -> Result<(), String> {
     let core = app.state::<Core>();
     let m = core.active_manifest(module).ok_or_else(|| "That module is switched off.".to_string())?;
@@ -448,13 +468,25 @@ pub fn run_headless(app: &AppHandle, module: &str, command_id: &str, text: Strin
         .clone()
         .or_else(|| m.contributes.pages.first().map(|p| p.entry.clone()))
         .ok_or_else(|| "This module has no page to run the command in.".to_string())?;
-    ensure_bg_window(app)?;
-    let label = format!("{LABEL_PREFIX}{module}_h_{}", HEADLESS_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    build_view(app, &label, module, &entry, "bg", 0.0, 0.0, 400.0, 300.0)?;
-    lock(&core.host).views.insert(label.clone(), new_view(module, Kind::Headless, "bg", false));
-    core.log(&format!("HEADLESS-START {label} {:.1}", core.start.elapsed().as_secs_f64() * 1000.0));
-    send_to_label(app, &label, "command", json!({ "commandId": command_id, "text": text, "source": "typed" }));
-    Ok(())
+    spawn_headless(app, module, &entry, "command", json!({ "commandId": command_id, "text": text, "source": "typed" }))
+}
+
+/// Wake a module for an event it must handle even though none of its pages is open (an alert's action button):
+/// a hidden page of its first typed command, or else its first page.
+pub fn run_headless_event(app: &AppHandle, module: &str, event: &str, payload: Value) -> Result<(), String> {
+    let core = app.state::<Core>();
+    let m = core.active_manifest(module).ok_or_else(|| "That module is switched off.".to_string())?;
+    if core.needs_approval(&m) {
+        return Err(format!("“{}” needs your approval first.", m.name));
+    }
+    let entry = m
+        .contributes
+        .commands
+        .iter()
+        .find_map(|c| c.entry.clone())
+        .or_else(|| m.contributes.pages.first().map(|p| p.entry.clone()))
+        .ok_or_else(|| "This module has no page to wake.".to_string())?;
+    spawn_headless(app, module, &entry, event, payload)
 }
 
 /// Reload a module's open pages (development builds: its files changed).

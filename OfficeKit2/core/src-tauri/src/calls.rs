@@ -17,6 +17,7 @@ use tauri_plugin_notification::NotificationExt;
 use crate::{
     host::{self, Kind},
     manifest::{Manifest, API_VERSION},
+    extras, sched, share,
     search::PublishedItem,
     state::{lock, Core},
     store::{self, cerr, CallError, CallRes},
@@ -26,7 +27,7 @@ const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_BROADCAST_BYTES: usize = 256 * 1024;
 
 /// Events OfficeKit sends itself; a module can't pretend to be one of them.
-const RESERVED_EVENTS: [&str; 3] = ["command", "settings.changed", "theme.changed"];
+const RESERVED_EVENTS: [&str; 6] = ["command", "settings.changed", "theme.changed", "schedule.action", "schedule.fired", "share.changed"];
 
 pub fn valid_event_name(n: &str) -> bool {
     (1..=64).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:".contains(&b)) && !RESERVED_EVENTS.contains(&n)
@@ -36,8 +37,12 @@ pub fn valid_event_name(n: &str) -> bool {
 pub fn required_permission(method: &str) -> Option<Option<&'static str>> {
     Some(match method {
         "_hello" | "_pong" | "ping" | "ready" | "storage.get" | "storage.set" | "storage.delete" | "storage.keys" | "files.read" | "files.write"
-        | "files.list" | "files.delete" | "files.move" | "settings.get" | "ui.toast" | "ui.close" | "broadcast" | "done" => None,
-        "clipboard.writeText" | "clipboard.readText" => Some("clipboard"),
+        | "files.list" | "files.delete" | "files.move" | "settings.get" | "ui.toast" | "ui.close" | "ui.badge" | "broadcast" | "done" => None,
+        // shared data is checked inside the call: the module must list it in "uses" and the user must have approved it
+        "share.publish" | "share.get" => None,
+        "clipboard.writeText" | "clipboard.readText" | "clipboard.writeHtml" => Some("clipboard"),
+        "schedule.set" | "schedule.cancel" | "schedule.list" => Some("schedule"),
+        "os.email" => Some("email"),
         "search.publish" => Some("search"),
         "files.pick" | "files.readPicked" => Some("files:pick"),
         "files.saveAs" => Some("files:save"),
@@ -300,6 +305,60 @@ fn run(app: &AppHandle, core: &Core, label: &str, m: &Manifest, method: &str, ar
             Ok(Value::Null)
         }
         "clipboard.readText" => Ok(json!(app.clipboard().read_text().unwrap_or_default())),
+        "clipboard.writeHtml" => {
+            let html = str_arg(args, "html")?;
+            let text = str_arg(args, "text")?;
+            if html.len() > extras::MAX_HTML_BYTES || text.len() > extras::MAX_HTML_BYTES {
+                return Err(cerr("too-big", "That is too large to copy (the limit is 1 MB)."));
+            }
+            app.clipboard().write_html(extras::sanitize_html(html), Some(text.to_string())).map_err(|e| cerr("io", format!("Couldn't copy: {e}")))?;
+            Ok(Value::Null)
+        }
+        // ---- start an email in the person's email app
+        "os.email" => {
+            let url = extras::mailto_url(str_arg(args, "address")?, args.get("subject").and_then(|v| v.as_str())).map_err(|e| cerr("bad-args", e))?;
+            if core.autotest {
+                core.log(&format!("EMAIL-OPEN {id} {url}"));
+            } else {
+                extras::open_mailto(&url).map_err(|e| cerr("io", e))?;
+            }
+            Ok(Value::Null)
+        }
+        // ---- the scheduler
+        "schedule.set" => {
+            let job = sched::job_from_args(args, sched::now_ms())?;
+            sched::set(app, core, id, job)?;
+            Ok(Value::Null)
+        }
+        "schedule.cancel" => {
+            sched::cancel(app, core, id, str_arg(args, "id")?);
+            Ok(Value::Null)
+        }
+        "schedule.list" => Ok(serde_json::to_value(sched::list(core, id)).unwrap_or(Value::Null)),
+        // ---- data one module offers another
+        "share.publish" => {
+            let name = str_arg(args, "share")?;
+            let n = share::publish(core, m, name, args.get("rows").unwrap_or(&Value::Null))?;
+            for c in share::consumers_of(core, id, name) {
+                host::send_to_module(app, &c, "share.changed", json!({ "share": format!("{id}/{name}") }));
+            }
+            Ok(json!(n))
+        }
+        "share.get" => share::get(core, m, str_arg(args, "share")?),
+        // ---- a number next to the module's sidebar entry
+        "ui.badge" => {
+            let n = args.get("count").and_then(|v| v.as_f64()).filter(|n| n.is_finite()).unwrap_or(0.0).clamp(0.0, 999.0) as u32;
+            {
+                let mut b = lock(&core.badges);
+                if n == 0 {
+                    b.remove(id);
+                } else {
+                    b.insert(id.to_string(), n);
+                }
+            }
+            let _ = app.emit_to("main", "badges-changed", ());
+            Ok(Value::Null)
+        }
         // ---- Quick Search
         "search.publish" => {
             let items: Vec<PublishedItem> = serde_json::from_value(args.get("items").cloned().unwrap_or(Value::Null))
@@ -442,6 +501,13 @@ mod tests {
         assert_eq!(required_permission("files.move"), Some(None));
         assert_eq!(required_permission("broadcast"), Some(None));
         assert_eq!(required_permission("done"), Some(None));
+        assert_eq!(required_permission("schedule.set"), Some(Some("schedule")));
+        assert_eq!(required_permission("schedule.cancel"), Some(Some("schedule")));
+        assert_eq!(required_permission("schedule.list"), Some(Some("schedule")));
+        assert_eq!(required_permission("clipboard.writeHtml"), Some(Some("clipboard")));
+        assert_eq!(required_permission("os.email"), Some(Some("email")));
+        assert_eq!(required_permission("share.get"), Some(None), "checked inside: uses + approval");
+        assert_eq!(required_permission("share.publish"), Some(None), "checked inside: declared share");
         assert_eq!(required_permission("tauri.exit"), None);
         assert_eq!(required_permission(""), None);
     }
@@ -470,7 +536,7 @@ mod tests {
         for ok in ["notes.changed", "a", "x-y_z:1"] {
             assert!(valid_event_name(ok), "{ok}");
         }
-        for bad in ["", "command", "settings.changed", "theme.changed", "a b", "x\"y", "<script>", long.as_str()] {
+        for bad in ["", "command", "settings.changed", "theme.changed", "schedule.action", "schedule.fired", "share.changed", "a b", "x\"y", "<script>", long.as_str()] {
             assert!(!valid_event_name(bad), "{bad}");
         }
     }
@@ -504,8 +570,8 @@ mod tests {
     #[test]
     fn search_module_index_is_per_module() {
         let mut idx = crate::search::SearchIndex::default();
-        idx.publish("a", vec![PublishedItem { id: "1".into(), title: "One".into(), subtitle: None, keywords: None }]).unwrap();
-        idx.publish("b", vec![PublishedItem { id: "2".into(), title: "Two".into(), subtitle: None, keywords: None }]).unwrap();
+        idx.publish("a", vec![PublishedItem { id: "1".into(), title: "One".into(), subtitle: None, keywords: None, popup: None }]).unwrap();
+        idx.publish("b", vec![PublishedItem { id: "2".into(), title: "Two".into(), subtitle: None, keywords: None, popup: None }]).unwrap();
         idx.publish("a", vec![]).unwrap();
         assert!(idx.published["a"].is_empty());
         assert_eq!(idx.published["b"].len(), 1);

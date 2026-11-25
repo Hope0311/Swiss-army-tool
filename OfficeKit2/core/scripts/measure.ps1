@@ -9,13 +9,17 @@
 #   powershell -File scripts/measure.ps1 -Mode notes           # Notes with 1,000 generated notes: open, typing, search, pop-up, typed command, memory
 #   powershell -File scripts/measure.ps1 -Mode ui              # clicks through Settings, the prompts and the not-responding dialog, with screenshots in test-run/ui-*.png
 #   powershell -File scripts/measure.ps1 -Mode datadir         # moves the data folder (Settings -> General -> Change), restarts, checks the data followed
+#   powershell -File scripts/measure.ps1 -Mode everyday        # Phase 3: typed commands, the four pop-ups by keyboard, 5,000 contacts, alerts (Done / Snooze / Dismiss) with Reminders closed
+#   powershell -File scripts/measure.ps1 -Mode missed          # Phase 3: jobs that came due while OfficeKit was closed -> ONE grouped "You missed 4 reminders" alert after the restart
+#   powershell -File scripts/measure.ps1 -Mode everyday-idle   # Phase 3: all modules installed and closed + 50 scheduled jobs: memory and CPU
+#   powershell -File scripts/measure.ps1 -Mode everyday-mem    # Phase 3: memory with each of the four new modules open
 #   powershell -File scripts/measure.ps1 -Mode notes-typed     # a typed command ("n buy toner") as the very first thing after a fresh start
 #
 # Pass -Exe to test another build. By default the "fast" profile build is used; build with
 #   cargo build --profile fast --features tauri/custom-protocol     (quick)   or   npm run tauri build -- --no-bundle   (release)
 # Memory = private working set (Task Manager "Details" default), summed over the app + every msedgewebview2.exe under it.
 param(
-  [ValidateSet("show","nosy", "auto", "idle", "cold", "hotkey", "notes", "notes-typed", "ui", "datadir")][string]$Mode = "nosy",
+  [ValidateSet("show","nosy", "auto", "idle", "cold", "hotkey", "notes", "notes-typed", "ui", "datadir", "everyday", "missed", "everyday-idle", "everyday-mem")][string]$Mode = "nosy",
   [switch]$Dummies, [switch]$Popup, [string]$Exe = "", [int]$IdleSecs = 8, [int]$NoteCount = 1000, [string[]]$Extra = @()
 )
 $ErrorActionPreference = "Stop"
@@ -43,7 +47,7 @@ Start-Sleep -Milliseconds 800
 if (Test-Path $run) { Remove-Item $run -Recurse -Force }
 New-Item -ItemType Directory "$run\OfficeKit2-data\modules" | Out-Null
 Copy-Item $Exe $run
-foreach ($m in "sample", "nosy", "freeze", "notes") { Copy-Item "$repoMods\$m" "$run\OfficeKit2-data\modules\$m" -Recurse }
+foreach ($m in "sample", "nosy", "freeze", "notes", "reminders", "todo", "templates", "contacts") { Copy-Item "$repoMods\$m" "$run\OfficeKit2-data\modules\$m" -Recurse }
 if ($Dummies) {
   1..21 | ForEach-Object {
     $n = "dummy-{0:d2}" -f $_; $d = "$run\OfficeKit2-data\modules\$n"; New-Item -ItemType Directory $d | Out-Null
@@ -57,7 +61,14 @@ foreach ($x in $Extra) {   # extra module folders to try (approved, no permissio
   $extraApprovals += ',"' + $id + '":{"version":"0.1.0","permissions":[]}'; $extraEnabled += ',"' + $id + '":true'
 }
 $allPerms = '["clipboard","search","files:pick","files:save","notify"]'
-$coreJson = '{"approvals":{"sample":{"version":"0.1.0","permissions":' + $allPerms + '},"freeze":{"version":"0.1.0","permissions":[]},"nosy":{"version":"0.1.0","permissions":["clipboard"]},"notes":{"version":"0.1.0","permissions":["search"]}' + $extraApprovals + '},"enabled":{"sample":true,"freeze":true,"nosy":true,"notes":true' + $extraEnabled + '},"idleMinutes":10}'
+$ap = @{
+  "sample" = $allPerms; "freeze" = "[]"; "nosy" = '["clipboard","schedule","email"]'; "notes" = '["search"]';
+  "reminders" = '["schedule","search"]'; "todo" = '["schedule","search"]'; "templates" = '["clipboard","search","uses:contacts/people"]';
+  "contacts" = '["clipboard","search","email","files:pick","files:save"]'
+}
+$approvals = ($ap.Keys | Sort-Object | ForEach-Object { '"' + $_ + '":{"version":"0.1.0","permissions":' + $ap[$_] + '}' }) -join ","
+$enabled = (($ap.Keys | Sort-Object | ForEach-Object { '"' + $_ + '":true' }) -join ",")
+$coreJson = '{"approvals":{' + $approvals + $extraApprovals + '},"enabled":{' + $enabled + $extraEnabled + '},"idleMinutes":10}'
 $coreJson | Set-Content "$run\OfficeKit2-data\core.json" -Encoding ASCII
 $exe = "$run\officekit2-core.exe"
 $log = "$run\OfficeKit2-data\core-log.txt"
@@ -275,6 +286,75 @@ if ($Mode -eq "datadir") {
   $good = $a -and $b -and $c -and $rootLine -and ($rootLine.Line -like "*moved*OfficeKit2data*")
   Write-Output ("datadir: " + $(if ($good) { "PASS" } else { "FAIL" }))
   if (-not $good) { exit 1 }
+}
+
+if ($Mode -eq "everyday") {
+  $env:OK_AUTOTEST = "everyday"; Remove-Item Env:OK_NOPOPUP -ErrorAction SilentlyContinue
+  $p, $sw = Start-App
+  $deadline = (Get-Date).AddSeconds(300)
+  while ((Get-Date) -lt $deadline -and -not $p.HasExited) { if ((Test-Path $log) -and (Select-String -Path $log -Pattern "P3-DONE" -Quiet)) { break }; Start-Sleep -Milliseconds 400 }
+  $res = Get-Content $log | Where-Object { $_ -match "\] UI (PASS|FAIL)" -or $_ -match "P3-MEASURE|P3 " }
+  $res | ForEach-Object { $_.Trim() }
+  $fails = @($res | Where-Object { $_ -match "UI FAIL" }).Count; $passes = @($res | Where-Object { $_ -match "UI PASS" }).Count
+  Stop-App $p
+  Write-Output ("everyday: {0} checks passed, {1} failed" -f $passes, $fails)
+  if ($fails -gt 0 -or $passes -eq 0) { exit 1 }
+}
+
+if ($Mode -eq "missed") {
+  # run 1: schedule four jobs, then quit (they are saved by OfficeKit in data\<module>\.core\schedule.json)
+  $env:OK_AUTOTEST = "p3-seed"; $env:OK_NOPOPUP = "1"
+  $p, $sw = Start-App; $null = $p.WaitForExit(30000)
+  # while OfficeKit "was closed" the jobs came due ten minutes ago
+  $past = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 600000
+  foreach ($m in "reminders", "todo") {
+    $f = "$run\OfficeKit2-data\data\$m\.core\schedule.json"
+    if (Test-Path $f) {
+      $j = @(Get-Content $f -Raw | ConvertFrom-Json)
+      foreach ($x in $j) { $x.at = $past; $x.anchor = $past }
+      (ConvertTo-Json -InputObject $j -Depth 6) | Set-Content $f -Encoding UTF8
+      Write-Output ("moved {0} saved job(s) of {1} ten minutes into the past" -f $j.Count, $m)
+    } else { Write-Output "!! no schedule file for $m" }
+  }
+  Remove-Item $log -ErrorAction SilentlyContinue
+  # run 2: a restart
+  $env:OK_AUTOTEST = "p3-missed"; Remove-Item Env:OK_NOPOPUP -ErrorAction SilentlyContinue
+  $startEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $p, $sw = Start-App
+  $deadline = (Get-Date).AddSeconds(60)
+  while ((Get-Date) -lt $deadline -and -not $p.HasExited) { if ((Test-Path $log) -and (Select-String -Path $log -Pattern "P3-DONE" -Quiet)) { break }; Start-Sleep -Milliseconds 300 }
+  $res = Get-Content $log | Where-Object { $_ -match "\] UI (PASS|FAIL)" -or $_ -match "ALERT-FIRE|ALERT-DRAWN|P3 " }
+  $res | ForEach-Object { $_.Trim() }
+  $drawn = ($res | Where-Object { $_ -match "ALERT-DRAWN 1 epoch (\d+)" } | Select-Object -First 1)
+  if ($drawn -match "epoch (\d+)") { Write-Output ("the grouped alert was on screen {0:N0} ms after OfficeKit was started" -f ([double]$Matches[1] - $startEpoch)) }
+  $fails = @($res | Where-Object { $_ -match "UI FAIL" }).Count; $passes = @($res | Where-Object { $_ -match "UI PASS" }).Count
+  Stop-App $p
+  Write-Output ("missed: {0} checks passed, {1} failed" -f $passes, $fails)
+  if ($fails -gt 0 -or $passes -eq 0) { exit 1 }
+}
+
+if ($Mode -eq "everyday-idle") {
+  $env:OK_AUTOTEST = "p3-idle"; Remove-Item Env:OK_NOPOPUP -ErrorAction SilentlyContinue
+  $p, $sw = Start-App
+  $deadline = (Get-Date).AddSeconds(90)
+  while ((Get-Date) -lt $deadline -and -not $p.HasExited) { if ((Test-Path $log) -and (Select-String -Path $log -Pattern "STAGE idle50" -Quiet)) { break }; Start-Sleep -Milliseconds 300 }
+  Start-Sleep -Seconds 3
+  foreach ($i in 1..3) { $m = Mem $p.Id; Write-Output ("idle with all 8 modules installed and closed + 50 scheduled jobs (pop-up created): private {0} MB | {1} processes ({2} WebView2)" -f $m.PrivateMB, $m.Procs, $m.WebView2); Start-Sleep 1 }
+  # CPU: ten samples of the whole process tree, one second apart
+  $ids = Descendants $p.Id; $cpu = @()
+  foreach ($i in 1..10) {
+    $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess }
+    $cpu += ($perf | Measure-Object PercentProcessorTime -Sum).Sum; Start-Sleep -Seconds 1
+  }
+  $sorted = $cpu | Sort-Object
+  Write-Output ("CPU while idle with 50 jobs scheduled (whole process tree, 10 samples, % of one core): median {0}, worst {1}, mean {2:N1}" -f $sorted[5], $sorted[9], (($cpu | Measure-Object -Average).Average))
+  Get-Content $log | Where-Object { $_ -match "P3 |HEADLESS|failed|ERROR" } | ForEach-Object { $_.Trim() }
+  Stop-App $p
+}
+
+if ($Mode -eq "everyday-mem") {
+  $mem = Run-Staged "p3-memory" "STAGE|READY|WEBVIEWS|failed|ERROR|P3" -withPopup
+  foreach ($m in "reminders", "todo", "templates", "contacts") { if ($mem["idle"] -and $mem["$m-open"]) { Write-Output ("Extra memory with {0} open: {1:N1} MB (idle {2} MB -> open {3} MB)" -f $m, ($mem["$m-open"].PrivateMB - $mem["idle"].PrivateMB), $mem["idle"].PrivateMB, $mem["$m-open"].PrivateMB) } }
 }
 
 if ($Mode -eq "notes-typed") {

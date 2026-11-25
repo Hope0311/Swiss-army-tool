@@ -7,7 +7,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
-    calls, host, hotkeys,
+    calls, host, hotkeys, sched,
     manifest::{self, Manifest},
     search::{self, Entry, Hit},
     state::{lock, Approval, Core},
@@ -20,6 +20,14 @@ type Res<T> = Result<T, String>;
 pub fn guard(webview: &Webview) -> Res<()> {
     let l = webview.label();
     if l.starts_with(host::LABEL_PREFIX) || !(l == "main" || l == "popup") {
+        return Err("Only OfficeKit itself can do that.".into());
+    }
+    Ok(())
+}
+
+/// Only the core's own alert window may use the alert commands.
+fn guard_alert(webview: &Webview) -> Res<()> {
+    if webview.label() != "alert" {
         return Err("Only OfficeKit itself can do that.".into());
     }
     Ok(())
@@ -53,6 +61,7 @@ fn state_json(core: &Core) -> Value {
         "theme": theme,
         "idleMinutes": idle,
         "modules": mods,
+        "badges": lock(&core.badges).clone(),
         "hotkeys": hotkeys::rows(core),
         "active": active,
         "autotest": core.autotest,
@@ -67,6 +76,15 @@ pub async fn core_state(app: AppHandle, webview: Webview) -> Res<Value> {
 
 fn modules_changed(app: &AppHandle) {
     hotkeys::apply(app);
+    // a module switched on or off changes which scheduled alerts may fire
+    {
+        let core = app.state::<Core>();
+        let active: std::collections::HashSet<String> = core.active_manifests().into_iter().map(|m| m.id).collect();
+        lock(&core.badges).retain(|id, _| active.contains(id));
+        lock(&core.sched).alerts.retain(|a| a.members.iter().all(|(m, _)| active.contains(m)));
+    }
+    sched::poke(&app.state::<Core>());
+    sched::alerts_changed(app);
     let _ = app.emit("modules-changed", ());
 }
 
@@ -104,7 +122,7 @@ pub async fn module_enable(app: AppHandle, webview: Webview, id: String) -> Res<
     let m = find_manifest(&core, &id)?;
     {
         let mut s = lock(&core.settings);
-        s.approvals.insert(id.clone(), Approval { version: m.version.clone(), permissions: m.permissions.clone() });
+        s.approvals.insert(id.clone(), Approval { version: m.version.clone(), permissions: m.grants() });
         s.enabled.insert(id.clone(), true);
     }
     core.save_settings()?;
@@ -284,6 +302,22 @@ pub async fn search_query(app: AppHandle, webview: Webview, q: String) -> Res<Ve
     Ok(query(&core, &q, 30))
 }
 
+/// Choosing a published Quick Search item: open the module's page, or the pop-up the item asked for (the core checks it is a real
+/// pop-up of that module). The module hears `command {itemId}` either way.
+pub fn run_item(app: &AppHandle, module: &str, id: &str) -> Res<()> {
+    let core = app.state::<Core>();
+    let popup = lock(&core.search).published.get(module).and_then(|v| v.iter().find(|e| e.id == id)).and_then(|e| e.popup.clone());
+    let popup = popup.filter(|p| core.active_manifest(module).is_some_and(|mf| mf.contributes.popups.iter().any(|x| &x.id == p)));
+    match popup {
+        Some(p) => {
+            host::show_module_popup(app, module, &p)?;
+            host::send_to_label(app, &host::popup_label(module, &p), "command", json!({ "itemId": id }));
+            Ok(())
+        }
+        None => host::run_command(app, module, json!({ "itemId": id })),
+    }
+}
+
 #[tauri::command]
 pub async fn search_run(app: AppHandle, webview: Webview, kind: String, module: Option<String>, id: String, text: Option<String>) -> Res<()> {
     guard(&webview)?;
@@ -303,7 +337,7 @@ pub async fn search_run(app: AppHandle, webview: Webview, kind: String, module: 
                 })
             }
             ("command", Some(m)) => host::run_command(&app, &m, json!({ "commandId": id })),
-            ("item", Some(m)) => host::run_command(&app, &m, json!({ "itemId": id })),
+            ("item", Some(m)) => run_item(&app, &m, &id),
             ("typed", Some(m)) => host::run_headless(&app, &m, &id, text.unwrap_or_default()),
             _ => Err("Unknown Quick Search item.".to_string()),
         };
@@ -330,6 +364,44 @@ pub async fn popup_state(app: AppHandle, webview: Webview) -> Res<Value> {
     let mode = lock(&core.host).popup_mode.clone();
     let theme = lock(&core.settings).theme.clone();
     Ok(json!({ "mode": mode, "autotest": core.autotest, "theme": theme }))
+}
+
+// ---------------------------------------------------------------- the alert window
+
+#[tauri::command]
+pub async fn alert_state(app: AppHandle, webview: Webview) -> Res<Value> {
+    guard_alert(&webview)?;
+    let core = app.state::<Core>();
+    let theme = lock(&core.settings).theme.clone();
+    Ok(json!({ "alerts": sched::alert_views(&core), "theme": theme }))
+}
+
+/// kind: "action" (arg = the action's id), "snooze" (arg = minutes) or "dismiss".
+#[tauri::command]
+pub async fn alert_answer(app: AppHandle, webview: Webview, id: u64, kind: String, arg: Option<String>) -> Res<()> {
+    guard_alert(&webview)?;
+    if !["action", "snooze", "dismiss"].contains(&kind.as_str()) {
+        return Err("Unknown button.".into());
+    }
+    sched::answer(&app, id, &kind, arg.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+pub async fn alert_resize(app: AppHandle, webview: Webview, height: f64) -> Res<()> {
+    guard_alert(&webview)?;
+    if height.is_finite() {
+        sched::place_alert(&app, height);
+    }
+    Ok(())
+}
+
+/// The alert page has drawn `shown` cards (for timing in the logs).
+#[tauri::command]
+pub async fn alert_ready(app: AppHandle, webview: Webview, shown: u32) -> Res<()> {
+    guard_alert(&webview)?;
+    let core = app.state::<Core>();
+    core.log(&format!("ALERT-DRAWN {shown} epoch {}", sched::now_ms()));
+    Ok(())
 }
 
 // ---------------------------------------------------------------- data folder

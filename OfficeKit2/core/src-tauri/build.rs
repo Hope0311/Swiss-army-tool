@@ -30,6 +30,10 @@ fn main() {
         "log_line",
         "data_dir_pick",
         "data_dir_set",
+        "alert_state",
+        "alert_answer",
+        "alert_resize",
+        "alert_ready",
     ];
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(commands)),

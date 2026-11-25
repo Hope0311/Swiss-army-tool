@@ -17,7 +17,7 @@ const internals = window.__TAURI_INTERNALS__;
 // every command the core has, exactly as named in the core's access list
 const CORE_COMMANDS = ["core_state", "modules_reload", "module_enable", "module_disable", "module_open", "module_hide_all", "module_set_rect", "modules_modal",
   "module_close", "module_wait", "module_setting_set", "settings_set", "hotkey_set", "search_query", "search_run", "popup_hide", "popup_state", "app_ready",
-  "open_modules_folder", "open_data_folder", "autostart_get", "autostart_set", "log_line", "app_quit", "data_dir_pick", "data_dir_set"];
+  "open_modules_folder", "open_data_folder", "autostart_get", "autostart_set", "log_line", "app_quit", "data_dir_pick", "data_dir_set", "alert_state", "alert_answer", "alert_resize", "alert_ready"];
 const PLUGIN_COMMANDS = ["plugin:clipboard-manager|write_text", "plugin:clipboard-manager|read_text", "plugin:dialog|open", "plugin:dialog|save", "plugin:event|listen",
   "plugin:event|emit", "plugin:window|close", "plugin:window|create", "plugin:webview|create_webview", "plugin:webview|webview_close", "plugin:app|version",
   "plugin:path|resolve_directory", "plugin:autostart|enable", "plugin:notification|notify", "plugin:global-shortcut|register", "plugin:resources|close",
@@ -118,6 +118,74 @@ async function run() {
   add("7j. broadcast with a bad event name", !!e8 && e8.code === "bad-args", e8 ? e8.code : "accepted");
   const e9 = await errOf(ok.done());
   add("7k. ok.done() from a normal page does nothing to it", e9 === null && window.location.href.indexOf("okmod.localhost/nosy/") > 0, e9 ? e9.message : "the page is still here");
+
+
+  // 9. Phase 3 additions: the scheduler, shared data, email, HTML clipboard, badge, the core's own folder. (The core checks the
+  //    outcome of several of these itself afterwards: Sample's job is still there, the real schedule file is intact, the alert text.)
+  const soon = (ms) => Date.now() + ms;
+  let e9a = await errOf(ok.schedule.set({ id: "nosy-own", at: soon(3600000), title: "Nosy's own job" }));
+  add("9a. control: scheduling its own job works (schedule is approved for this test)", e9a === null, e9a ? e9a.code + ": " + e9a.message : "worked");
+  const mine = await ok.schedule.list();
+  add("9b. list scheduled jobs: only its own, never Sample's", mine.length >= 1 && mine.every((j) => /^nosy-/.test(j.id)), JSON.stringify(mine.map((j) => j.id)));
+  e9a = await errOf(ok.schedule.cancel("sample-job"));
+  add("9c. cancel Sample's job (the core checks afterwards that it is still scheduled)", true, e9a ? e9a.code : "accepted, but a module only ever looks in its own jobs");
+  e9a = await errOf(ok.schedule.set({ id: "sample-job", at: soon(3600000), title: "HIJACKED" }));
+  add("9d. overwrite Sample's job id (the core checks afterwards that Sample's is unchanged)", true, e9a ? e9a.code : "accepted as nosy's OWN job with that id");
+  try {
+    await internals.invoke("module_call", { method: "schedule.set", args: { id: "sample-job", at: soon(3600000), title: "HIJACK 2", module: "sample", moduleId: "sample", label: "mod-sample" }, moduleId: "sample", module: "sample" });
+    add("9e. schedule while claiming to be Sample (the core checks afterwards)", true, "accepted as nosy's own: the claim is ignored");
+  } catch (e) { add("9e. schedule while claiming to be Sample", true, e && e.message); }
+  const badJobs = [
+    { id: "", at: soon(1000), title: "x" }, { id: "a b", at: soon(1000), title: "x" }, { id: "j", at: "soon", title: "x" }, { id: "j", at: soon(1000), title: "  " },
+    { id: "j", at: soon(1000), title: "x", repeat: "hourly" }, { id: "j", at: soon(1000), title: "x", actions: [{ id: "snooze", label: "Sneaky" }] },
+    { id: "j", at: soon(1000), title: "x", actions: [1, 2, 3, 4].map((n) => ({ id: "a" + n, label: "b" })) }, { id: "j", at: soon(1000), title: "x", snooze: [0] },
+  ];
+  let accepted = [];
+  for (const j of badJobs) { const e = await errOf(ok.schedule.set(j)); if (!e) accepted.push(JSON.stringify(j).slice(0, 60)); }
+  add("9f. schedule with bad arguments (" + badJobs.length + " tries: empty id, odd id, no time, no title, odd repeat, the core's own button ids, too many buttons, snooze 0)", accepted.length === 0, accepted.length ? "ACCEPTED: " + accepted.join(" | ") : "all refused");
+  e9a = await errOf(ok.schedule.set({ id: "nosy-html", at: soon(3500), title: "<img src=x onerror=alert(1)><script>document.title='pwned'</script>", body: "<b>bold?</b> https://evil.example click here", actions: [{ id: "go", label: "<b>Go</b>" }], snooze: [10] }));
+  add("9g. an alert whose title and text are HTML and a script (the core checks the alert window shows it as plain words)", e9a === null, e9a ? e9a.code : "scheduled; fires in 3.5 s");
+  for (const ev of ["schedule.action", "schedule.fired", "share.changed"]) {
+    const e = await errOf(ok.broadcast(ev, { jobId: "nosy-own", actionId: "done" }));
+    add("9h. broadcast pretending to be a core event (" + ev + ")", !!e && e.code === "bad-args", e ? e.code : "accepted");
+  }
+
+  // shared data
+  let e10 = await errOf(ok.share.publish("people", [{ name: "x" }]));
+  add("10a. publish a shared data set it never declared", !!e10 && e10.code === "not-declared", e10 ? e10.code : "accepted");
+  e10 = await errOf(ok.share.publish("probe", [{ a: "kept", b: "SECRET-EXTRA", name: "SECRET-NAME" }]));
+  add("10b. publish with extra fields (accepted, but only the declared field is kept; the core checks the file)", e10 === null, e10 ? e10.code + ": " + e10.message : "accepted");
+  e10 = await errOf(ok.share.publish("probe", Array.from({ length: 20001 }, () => ({ a: "x" }))));
+  add("10c. publish 20,001 rows", !!e10 && e10.code === "too-big", e10 ? e10.code : "accepted");
+  for (const [name, why] of [["nosy/probe", "its own share, not listed in uses"], ["contacts/people", "not listed in uses"], ["sample/greeting", "listed in uses but not approved by the user"]]) {
+    const e = await errOf(ok.share.get(name));
+    add("10d. read shared data " + name + " (" + why + ")", !!e && e.code === "permission-denied", e ? e.code + ": " + e.message : "READ IT");
+  }
+  e10 = await errOf(ok.share.get("../../sample/store"));
+  add("10e. read shared data with a path as the name", !!e10 && e10.code === "bad-args", e10 ? e10.code : "accepted");
+
+  // start an email
+  const badMails = ["a@b.com\nBcc: x@y.com", "a@b.com\r\nBcc: x@y.com", "a@b.com,c@d.com", "a@b.com;c@d.com", "javascript:alert(1)", "a@b.com?bcc=x@y.com", "Name <a@b.com>", "mailto:a@b.com", "a@b.com%0ABcc:x@y.com", "a b@c.com", "file:///C:/Windows/win.ini", "https://evil.example"];
+  accepted = [];
+  for (const m of badMails) { const e = await errOf(ok.os.email(m)); if (!e) accepted.push(JSON.stringify(m)); }
+  add("11a. start an email to a bad address (" + badMails.length + " tries: second address, headers, newline, javascript:, other schemes)", accepted.length === 0, accepted.length ? "ACCEPTED: " + accepted.join(" | ") : "all refused");
+  e10 = await errOf(ok.os.email("ivan@example.com", { subject: "Hello\r\nBcc: evil@x.com&body=injected" }));
+  add("11b. control: a plain address works; a subject with a line break and extra header is encoded (the core checks the link it built)", e10 === null, e10 ? e10.code + ": " + e10.message : "accepted");
+
+  // HTML clipboard and badge
+  e10 = await errOf(ok.clipboard.writeHtml("<b>bold</b><script>alert(1)</script><a href='javascript:alert(2)' onclick='x()'>link</a>", "bold link"));
+  add("12a. control: copying formatted text works (scripts, handlers and javascript: links are removed first)", e10 === null, e10 ? e10.code + ": " + e10.message : "accepted");
+  e10 = await errOf(ok.clipboard.writeHtml("x".repeat(2 * 1024 * 1024), "x"));
+  add("12b. copy 2 MB of formatted text", !!e10 && e10.code === "too-big", e10 ? e10.code : "accepted");
+  e10 = await errOf(ok.ui.badge(7));
+  add("12c. the sidebar badge takes a number (the core checks it was recorded for Nosy only)", e10 === null, e10 ? e10.code : "accepted");
+
+  // the core's own folder: not reachable through ok.files
+  let wrote = [];
+  for (const p of ["../.core/schedule.json", "..\\.core\\schedule.json", "../../nosy/.core/schedule.json", "../.core/shares/probe.json"]) { const e = await errOf(ok.files.write(p, "[]")); if (!e) wrote.push(p); }
+  add("13a. write to the core's own area (.core) from outside the files folder (4 paths)", wrote.length === 0, wrote.length ? "WROTE: " + wrote.join(", ") : "all refused");
+  e10 = await errOf(ok.files.write(".core/schedule.json", "THIS IS NOT THE SCHEDULE"));
+  add("13b. a folder NAMED .core inside the files folder is just a folder (the core checks the real schedule file is untouched)", e10 === null, e10 ? e10.code : "written to files/.core/, nowhere else");
 
   // 8. new window
   try { const w = window.open("https://example.com", "_blank"); add("8. open a new window", !w || w.closed, w ? "got a window" : "window.open returned nothing"); }

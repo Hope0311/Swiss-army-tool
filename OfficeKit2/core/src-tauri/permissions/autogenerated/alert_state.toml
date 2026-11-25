@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-alert-state"
+description = "Enables the alert_state command without any pre-configured scope."
+commands.allow = ["alert_state"]
+
+[[permission]]
+identifier = "deny-alert-state"
+description = "Denies the alert_state command without any pre-configured scope."
+commands.deny = ["alert_state"]

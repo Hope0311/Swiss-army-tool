@@ -7,6 +7,22 @@ type CoreError = { code: string; message: string };
 type Handler = (payload: any) => void;
 type Bytes = Uint8Array;
 type FileFilter = { name: string; extensions: string[] };
+type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
+type ScheduleJob = {
+  id: string;
+  /** When it is due: milliseconds since 1970 (what `Date.getTime()` gives). */
+  at: number;
+  repeat?: Repeat;
+  /** The original time repeats are counted from. Leave it out unless you moved a repeating job on yourself (it defaults to `at`). */
+  anchor?: number;
+  /** Plain text. The alert shows it as text, never as HTML. */
+  title: string;
+  body?: string;
+  /** Up to 3 buttons on the alert. Pressing one wakes the module with `schedule.action`. */
+  actions?: { id: string; label: string }[];
+  /** Minutes offered as snooze buttons, for example [10, 60]. OfficeKit handles snoozing itself. */
+  snooze?: number[];
+};
 
 const internals = (window as any).__TAURI_INTERNALS__;
 
@@ -149,11 +165,30 @@ const ok = {
   clipboard: {
     writeText: (text: string) => call<void>("clipboard.writeText", { text }),
     readText: () => call<string>("clipboard.readText"),
+    /** Put formatted text (HTML) AND plain text on the clipboard, so pasting into Outlook or Word keeps the formatting. Scripts and event handlers in the HTML are removed. */
+    writeHtml: (html: string, text: string) => call<void>("clipboard.writeHtml", { html, text }),
   },
   search: {
-    publish: (items: { id: string; title: string; subtitle?: string; keywords?: string[] }[]) => call<number>("search.publish", { items }),
+    /** `popup`: the id of one of your pop-ups to open (instead of your main page) when the item is chosen. */
+    publish: (items: { id: string; title: string; subtitle?: string; keywords?: string[]; popup?: string }[]) => call<number>("search.publish", { items }),
   },
   notify: (title: string, body = "") => call<void>("notify", { title, body }),
+  /** Show alerts at times you set, even when OfficeKit is in the background or your module isn't open. Needs the `schedule` permission. Only ever your own jobs. */
+  schedule: {
+    set: (job: ScheduleJob) => call<void>("schedule.set", job as unknown as Record<string, unknown>),
+    cancel: (id: string) => call<void>("schedule.cancel", { id }),
+    list: () => call<(Required<Omit<ScheduleJob, "body">> & { body: string; snoozed?: number })[]>("schedule.list"),
+  },
+  /** Offer data to other modules (declared in module.json `contributes.shares`), or read what another module offers (listed in module.json `uses`). */
+  share: {
+    publish: (share: string, rows: Record<string, string>[]) => call<number>("share.publish", { share, rows }),
+    /** `name` is "module/share", for example "contacts/people". Resolves to [] when that module isn't installed or turned on. */
+    get: <T = Record<string, string>>(name: string) => call<T[]>("share.get", { share: name }),
+  },
+  os: {
+    /** Start an email in the person's email app. One plain address only. Needs the `email` permission. */
+    email: (address: string, opts: { subject?: string } = {}) => call<void>("os.email", { address, subject: opts.subject }),
+  },
   /** Send an event to this module's OTHER open pages and pop-ups (never to other modules). Receive it with `ok.on(name, ...)`. */
   broadcast: (name: string, data: unknown = null) => call<void>("broadcast", { name, data }),
   /** A typed command that ran in a hidden page is finished. OfficeKit closes the page (it does so after 10 seconds anyway). */
@@ -161,6 +196,8 @@ const ok = {
   ui: {
     toast: (text: string) => call<void>("ui.toast", { text }),
     close: () => call<void>("ui.close"),
+    /** A number shown next to this module's entry in the sidebar (0 removes it). */
+    badge: (count: number) => call<void>("ui.badge", { count }),
   },
 };
 

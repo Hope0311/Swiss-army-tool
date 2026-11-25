@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-alert-ready"
+description = "Enables the alert_ready command without any pre-configured scope."
+commands.allow = ["alert_ready"]
+
+[[permission]]
+identifier = "deny-alert-ready"
+description = "Denies the alert_ready command without any pre-configured scope."
+commands.deny = ["alert_ready"]

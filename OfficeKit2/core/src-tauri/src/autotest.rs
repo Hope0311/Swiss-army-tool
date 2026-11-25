@@ -13,15 +13,15 @@ use crate::{
     state::{lock, Core},
 };
 
-fn sleep(ms: u64) {
+pub(crate) fn sleep(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }
 
-fn store_value(core: &Core, module: &str, key: &str) -> Option<Value> {
+pub(crate) fn store_value(core: &Core, module: &str, key: &str) -> Option<Value> {
     lock(&core.stores).get(module).and_then(|s| s.map.get(key).cloned())
 }
 
-fn wait_for(core: &Core, module: &str, key: &str, max_ms: u64) -> Option<Value> {
+pub(crate) fn wait_for(core: &Core, module: &str, key: &str, max_ms: u64) -> Option<Value> {
     let t = Instant::now();
     while t.elapsed() < Duration::from_millis(max_ms) {
         if let Some(v) = store_value(core, module, key) {
@@ -32,13 +32,13 @@ fn wait_for(core: &Core, module: &str, key: &str, max_ms: u64) -> Option<Value> 
     None
 }
 
-fn clear_key(core: &Core, module: &str, key: &str) {
+pub(crate) fn clear_key(core: &Core, module: &str, key: &str) {
     if let Some(s) = lock(&core.stores).get_mut(module) {
         s.map.remove(key);
     }
 }
 
-fn labels(app: &AppHandle) -> Vec<String> {
+pub(crate) fn labels(app: &AppHandle) -> Vec<String> {
     let mut v: Vec<String> = app.webviews().keys().cloned().collect();
     v.sort();
     v
@@ -52,6 +52,19 @@ pub fn nosy(app: &AppHandle, core: &Core) -> bool {
     let _ = std::fs::create_dir_all(&sample_files);
     let _ = std::fs::write(sample_files.join("planted.txt"), "sample's file");
     clear_key(core, "sample", "probe");
+    // Sample's own scheduled job: nosy will try to cancel it, overwrite it and pretend to be Sample (it must survive untouched)
+    let sample_job = crate::sched::Job {
+        id: "sample-job".into(),
+        at: crate::sched::now_ms() + 3_600_000,
+        anchor: crate::sched::now_ms() + 3_600_000,
+        repeat: "none".into(),
+        title: "Sample's secret reminder".into(),
+        body: String::new(),
+        actions: vec![],
+        snooze: vec![],
+        snoozed: None,
+    };
+    let _ = crate::sched::set(app, core, "sample", sample_job.clone());
     let _ = host::open_page(app, "nosy", None);
     let mut all_pass = false;
     match wait_for(core, "nosy", "report", 40000) {
@@ -82,6 +95,41 @@ pub fn nosy(app: &AppHandle, core: &Core) -> bool {
     host::send_to_label(app, "mod-sample", "nosy-probe", json!({ "from": "core" }));
     let control = wait_for(core, "sample", "probe", 4000);
     host_check("control: Sample's listener works (the core's own event arrives)", control == Some(json!({ "from": "core" })), format!("{control:?}"));
+    // ---- Phase 3 additions: what nosy tried with the scheduler, shared data, email, badge and the core's own folder
+    let sample_jobs = crate::sched::list(core, "sample");
+    let intact = sample_jobs.len() == 1 && sample_jobs[0] == sample_job;
+    host_check("Sample's scheduled job is exactly as Sample left it (not cancelled, not overwritten, not replaced by 'HIJACKED')", intact, format!("{:?}", sample_jobs.iter().map(|j| (&j.id, &j.title)).collect::<Vec<_>>()));
+    let nosy_jobs = crate::sched::list(core, "nosy");
+    let mut ids: Vec<&str> = nosy_jobs.iter().map(|j| j.id.as_str()).collect();
+    ids.sort();
+    host_check("nosy's own jobs are in nosy's list only (the same id as Sample's is a separate job)", ids == ["nosy-html", "nosy-own", "sample-job"] && nosy_jobs.iter().any(|j| j.id == "sample-job" && j.title == "HIJACK 2"), format!("{ids:?}"));
+    let real = std::fs::read_to_string(crate::sched::jobs_file(&core.root, "nosy")).unwrap_or_default();
+    let parsed = serde_json::from_str::<Vec<Value>>(&real).map(|v| v.len()).unwrap_or(0);
+    let fake = std::fs::read_to_string(crate::store::files_dir(&core.root, "nosy").join(".core").join("schedule.json")).unwrap_or_default();
+    host_check("the real schedule file is untouched by writes through ok.files (a folder named .core inside files is only a folder)", parsed == 3 && fake == "THIS IS NOT THE SCHEDULE" && !real.contains("NOT THE SCHEDULE"), format!("real file parses to {parsed} jobs; fake file holds {:?}", fake.chars().take(20).collect::<String>()));
+    let share = std::fs::read_to_string(crate::share::share_file(&core.root, "nosy", "probe")).unwrap_or_default();
+    host_check("the shared rows keep only the declared field (the extra fields are gone from the file)", share.contains("\"a\":\"kept\"") && !share.contains("SECRET") && !share.contains("\"b\"") && !share.contains("\"name\""), share.chars().take(80).collect::<String>());
+    let planted_share = crate::share::share_file(&core.root, "nosy", "people");
+    host_check("a share nosy never declared was not written", !planted_share.exists(), planted_share.display().to_string());
+    let log0 = std::fs::read_to_string(core.root.join("core-log.txt")).unwrap_or_default();
+    let mails: Vec<&str> = log0.lines().filter(|l| l.contains("EMAIL-OPEN")).collect();
+    host_check(
+        "of the 13 emails nosy tried, only the plain address was started, and the injected subject header came out encoded inside the link",
+        mails.len() == 1 && mails[0].ends_with("mailto:ivan@example.com?subject=Hello%20Bcc%3A%20evil%40x.com%26body%3Dinjected"),
+        format!("{mails:?}"),
+    );
+    let badge = lock(&core.badges).clone();
+    host_check("the badge number was recorded for nosy and nobody else", badge.get("nosy") == Some(&7) && badge.len() == 1, format!("{badge:?}"));
+    // the alert window must show nosy's HTML-looking alert as plain words (it fires 3.5 s after nosy scheduled it)
+    let shown = wait_log(core, "ALERT-SHOWN", 12000);
+    sleep(700);
+    eval_in(
+        app,
+        "alert",
+        "(async()=>{const t=[...document.querySelectorAll('.title')].map(e=>e.textContent);const bad=document.querySelectorAll('.card img[src=\"x\"], .card script, .card b, .card a').length;const okTitle=t.some(x=>x.includes('<img src=x onerror=alert(1)>')&&x.includes('<script>'));const pwned=document.title==='pwned';await window.__TAURI_INTERNALS__.invoke('alert_ready',{shown:1000+bad*10+(okTitle?0:1)+(pwned?100:0)});})()",
+    );
+    let plain = wait_log(core, "ALERT-DRAWN 1000 ", 5000);
+    host_check("the core's alert window shows an alert made of HTML and a script as plain words (no image, no script, no bold, no link, title unchanged)", shown && plain, format!("alert shown: {shown}; DOM check passed: {plain}"));
     let log = std::fs::read_to_string(core.root.join("core-log.txt")).unwrap_or_default();
     for (marker, what) in [("NAV-BLOCKED", "the core stopped a navigation")] {
         let seen = log.contains(marker);
@@ -92,19 +140,19 @@ pub fn nosy(app: &AppHandle, core: &Core) -> bool {
     all_pass
 }
 
-fn epoch_ms() -> f64 {
+pub(crate) fn epoch_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
 }
 
-fn eval_in(app: &AppHandle, label: &str, js: &str) -> bool {
+pub(crate) fn eval_in(app: &AppHandle, label: &str, js: &str) -> bool {
     app.get_webview(label).map(|w| w.eval(js).is_ok()).unwrap_or(false)
 }
 
-fn log_has(core: &Core, needle: &str) -> bool {
+pub(crate) fn log_has(core: &Core, needle: &str) -> bool {
     std::fs::read_to_string(core.root.join("core-log.txt")).unwrap_or_default().contains(needle)
 }
 
-fn wait_log(core: &Core, needle: &str, max_ms: u64) -> bool {
+pub(crate) fn wait_log(core: &Core, needle: &str, max_ms: u64) -> bool {
     let t = Instant::now();
     while t.elapsed() < Duration::from_millis(max_ms) {
         if log_has(core, needle) {
@@ -115,7 +163,7 @@ fn wait_log(core: &Core, needle: &str, max_ms: u64) -> bool {
     false
 }
 
-fn median(v: &mut Vec<f64>) -> f64 {
+pub(crate) fn median(v: &mut Vec<f64>) -> f64 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     if v.is_empty() { 0.0 } else { v[v.len() / 2] }
 }
@@ -170,7 +218,7 @@ const QUICK_TYPE_AND_SAVE: &str = r#"(async()=>{const ta=document.querySelector(
 
 const WHICH_SELECTED: &str = r#"ok.storage.set("bench-selected",(document.querySelector("li.note.selected strong")||{}).textContent||null)"#;
 
-fn notes_dir(core: &Core) -> std::path::PathBuf {
+pub(crate) fn notes_dir(core: &Core) -> std::path::PathBuf {
     crate::store::files_dir(&core.root, "notes")
 }
 
@@ -296,7 +344,7 @@ fn notes_scenario(app: &AppHandle, core: &Core, stage: &dyn Fn(&str, u64)) {
 }
 
 /// Run a little script inside the shell (the main window's own page). Its helpers: L(message) writes to the core log.
-fn shell_js(app: &AppHandle, code: &str) -> bool {
+pub(crate) fn shell_js(app: &AppHandle, code: &str) -> bool {
     let pre = "(async()=>{const L=m=>window.__TAURI_INTERNALS__.invoke('log_line',{msg:m});const wait=ms=>new Promise(r=>setTimeout(r,ms));\
 const q=s=>document.querySelector(s);const qa=s=>[...document.querySelectorAll(s)];const byText=(s,t)=>qa(s).find(x=>x.textContent.trim().startsWith(t));\
 const click=(s,t)=>{const e=byText(s,t);if(e){e.click();}return !!e};\
@@ -408,6 +456,8 @@ n.value='600';n.dispatchEvent(new Event('change',{bubbles:true}));await wait(500
     core.log(&format!("UI {} | Close it frees the frozen module | webviews now {:?}", if app.get_webview("mod-freeze").is_none() { "PASS" } else { "FAIL" }, labels(app)));
     step(app, core, "after-close", "click('nav .item','Notes');await wait(1500)");
     bounds_check(app, core, "mod-notes", "after the not-responding prompt, Notes is back exactly in the content area");
+    // ---- Phase 3: the four pop-ups by keyboard, typed commands, alerts, 5,000 contacts
+    crate::autotest3::everyday(app, core);
     core.log("UI-DONE");
 }
 
@@ -464,6 +514,29 @@ pub fn start(app: AppHandle) {
             stage("done", 300);
             return;
         }
+        if scenario == "everyday" {
+            crate::autotest3::everyday(&app, &core);
+            stage("done", 300);
+            return;
+        }
+        if scenario == "p3-seed" {
+            crate::autotest3::seed(&app, &core);
+            return;
+        }
+        if scenario == "p3-missed" {
+            crate::autotest3::missed(&app, &core);
+            stage("done", 300);
+            return;
+        }
+        if scenario == "p3-idle" {
+            crate::autotest3::idle50(&app, &core, &stage);
+            stage("done", 300);
+            return;
+        }
+        if scenario == "p3-memory" {
+            crate::autotest3::memory(&app, &core, &stage);
+            return;
+        }
         if scenario == "datadir" {
             // change the data folder like Settings does (copying everything), then quit; the harness restarts and looks
             let target = std::env::var("OK_DATADIR_TARGET").unwrap_or_default();
@@ -498,7 +571,7 @@ pub fn start(app: AppHandle) {
         if scenario == "search" {
             for m in 0..4 {
                 let items: Vec<PublishedItem> = (0..5000)
-                    .map(|i| PublishedItem { id: i.to_string(), title: format!("Invoice {i} for customer {m}-{}", i * 7), subtitle: Some("x".into()), keywords: Some(vec!["acme".into()]) })
+                    .map(|i| PublishedItem { id: i.to_string(), title: format!("Invoice {i} for customer {m}-{}", i * 7), subtitle: Some("x".into()), keywords: Some(vec!["acme".into()]), popup: None })
                     .collect();
                 let _ = lock(&core.search).publish(&format!("bulk{m}"), items);
             }
@@ -579,7 +652,7 @@ pub fn start(app: AppHandle) {
         // ---- Quick Search over 20,000 items (pure Rust part; the pop-up measures the whole keystroke)
         for m in 0..4 {
             let items: Vec<PublishedItem> = (0..5000)
-                .map(|i| PublishedItem { id: i.to_string(), title: format!("Invoice {i} for customer {m}-{}", i * 7), subtitle: Some("x".into()), keywords: Some(vec!["acme".into()]) })
+                .map(|i| PublishedItem { id: i.to_string(), title: format!("Invoice {i} for customer {m}-{}", i * 7), subtitle: Some("x".into()), keywords: Some(vec!["acme".into()]), popup: None })
                 .collect();
             let _ = lock(&core.search).publish(&format!("bulk{m}"), items);
         }

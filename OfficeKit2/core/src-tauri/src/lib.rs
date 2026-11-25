@@ -1,15 +1,19 @@
 //! OfficeKit 2.0 core: a small app that every tool (module) plugs into.
 
 mod autotest;
+mod autotest3;
 mod calls;
 mod check;
 mod commands;
 mod devwatch;
+mod extras;
 mod host;
 mod hotkeys;
 mod manifest;
 mod scheme;
 mod search;
+mod share;
+mod sched;
 mod state;
 mod store;
 mod windows;
@@ -118,6 +122,8 @@ pub fn run() {
                         .show();
                 }
             }
+            sched::load_all(&core);
+            sched::start(handle.clone());
             host::start_background(handle.clone());
             calls::start_store_flusher(handle.clone());
             devwatch::start(handle.clone());
@@ -170,6 +176,10 @@ pub fn run() {
             commands::log_line,
             commands::data_dir_pick,
             commands::data_dir_set,
+            commands::alert_state,
+            commands::alert_answer,
+            commands::alert_resize,
+            commands::alert_ready,
         ])
         .build(tauri::generate_context!())
         .expect("error while building OfficeKit");
@@ -212,5 +222,11 @@ mod tests {
         assert_eq!(wv, vec!["main", "popup"]);
         let perms = shell["permissions"].to_string();
         assert!(!perms.contains("allow-module-call"));
+        assert!(!perms.contains("alert"), "the shell windows don't get the alert window's commands");
+        // the alert window (drawn by the core) gets only its own four commands and events, nothing that approves or opens modules
+        let alert: serde_json::Value = serde_json::from_str(include_str!("../capabilities/alert.json")).unwrap();
+        assert_eq!(alert["webviews"], serde_json::json!(["alert"]));
+        assert!(alert.get("windows").is_none());
+        assert_eq!(alert["permissions"], serde_json::json!(["core:event:default", "allow-alert-state", "allow-alert-answer", "allow-alert-resize", "allow-alert-ready"]));
     }
 }

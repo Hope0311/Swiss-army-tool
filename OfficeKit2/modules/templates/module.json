@@ -1,0 +1,31 @@
+{
+  "id": "templates",
+  "name": "Templates",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "Ivan",
+  "description": "Reply templates with blanks you fill in, copied with formatting so Outlook keeps it. Ctrl+Alt+T from anywhere.",
+  "icon": "icon.svg",
+  "permissions": [
+    "clipboard",
+    "search"
+  ],
+  "uses": [
+    "contacts/people"
+  ],
+  "contributes": {
+    "pages": [
+      { "id": "main", "title": "Templates", "entry": "index.html" }
+    ],
+    "hotkeys": [
+      { "id": "quick", "title": "Pick a template", "default": "Ctrl+Alt+T", "popup": "quick" }
+    ],
+    "popups": [
+      { "id": "quick", "entry": "quick.html", "width": 640, "height": 420 }
+    ],
+    "settings": [
+      { "key": "dateFormat", "label": "Date format for {date} and {tomorrow} (D, DD, MMM, MM, YY, YYYY)", "type": "text", "default": "D MMM YYYY" },
+      { "key": "richCopy", "label": "Copy with formatting (so pasting into Outlook keeps line breaks and fonts)", "type": "toggle", "default": true }
+    ]
+  }
+}

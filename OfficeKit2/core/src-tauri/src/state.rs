@@ -16,6 +16,7 @@ use crate::{
     hotkeys::HotkeyState,
     host::Host,
     manifest::{self, Manifest, ManifestCache, ModuleRec},
+    sched::Sched,
     search::SearchIndex,
     store::{self, StoreState},
 };
@@ -102,6 +103,15 @@ pub struct Core {
     pub picks: Mutex<HashMap<String, (String, PathBuf)>>,
     /// icon file -> (its modified time, the data: address)
     pub icons: Mutex<HashMap<PathBuf, (SystemTime, Option<String>)>>,
+    /// The scheduler: every module's jobs and the alerts being shown. `sched_cv` wakes the ticker when it changes.
+    pub sched: Mutex<Sched>,
+    pub sched_cv: std::sync::Condvar,
+    /// `ok.ui.badge`: module id -> number shown next to its sidebar entry.
+    pub badges: Mutex<HashMap<String, u32>>,
+}
+
+fn m_name(m: Option<&Manifest>) -> String {
+    m.map(|m| m.name.clone()).unwrap_or_default()
 }
 
 /// A command a user can run by typing its prefix in Quick Search ("n buy toner").
@@ -151,6 +161,9 @@ impl Core {
             hk: Mutex::new(HotkeyState::default()),
             picks: Mutex::new(HashMap::new()),
             icons: Mutex::new(HashMap::new()),
+            sched: Mutex::new(Sched::default()),
+            sched_cv: std::sync::Condvar::new(),
+            badges: Mutex::new(HashMap::new()),
         }
     }
 
@@ -234,16 +247,27 @@ impl Core {
         let s = lock(&self.settings);
         match s.approvals.get(&m.id) {
             None => true,
-            Some(a) => m.permissions.iter().any(|p| !a.permissions.contains(p)),
+            Some(a) => m.grants().iter().any(|p| !a.permissions.contains(p)),
         }
     }
 
     /// The permission rule: it must be declared in the manifest AND approved by the user.
     pub fn permission_ok(&self, m: &Manifest, perm: &str) -> bool {
-        if !m.permissions.iter().any(|p| p == perm) {
+        if !m.grants().iter().any(|p| p == perm) {
             return false;
         }
         lock(&self.settings).approvals.get(&m.id).is_some_and(|a| a.permissions.iter().any(|p| p == perm))
+    }
+
+    /// The words shown for one thing the user is asked to approve (a permission, or `uses:module/share`).
+    pub fn grant_text(&self, grant: &str) -> String {
+        let Some(r) = grant.strip_prefix("uses:") else { return manifest::permission_text(grant).to_string() };
+        let (module, share) = r.split_once('/').unwrap_or((r, ""));
+        let provider = self.module(module).and_then(|r| r.manifest);
+        match provider.as_ref().and_then(|m| m.contributes.shares.iter().find(|s| s.id == share).map(|s| (m_name(provider.as_ref()), s.title.clone()))) {
+            Some((name, title)) => format!("Read {title} from {name}"),
+            None => format!("Read shared data from the module “{module}” (it isn't installed, so this does nothing yet)"),
+        }
     }
 
     pub fn setting_value(&self, m: &Manifest, key: &str) -> Option<Value> {
@@ -302,11 +326,11 @@ impl Core {
                     notices: vec![],
                     status: if on { "on" } else { "off" }.into(),
                     reason: None,
-                    needs_approval: m.permissions.iter().any(|p| !appr.is_some_and(|a| a.permissions.contains(p))) || appr.is_none(),
+                    needs_approval: m.grants().iter().any(|p| !appr.is_some_and(|a| a.permissions.contains(p))) || appr.is_none(),
                     permissions: m
-                        .permissions
+                        .grants()
                         .iter()
-                        .map(|p| PermInfo { id: p.clone(), text: manifest::permission_text(p).to_string(), granted: appr.is_some_and(|a| a.permissions.contains(p)) })
+                        .map(|p| PermInfo { id: p.clone(), text: self.grant_text(p), granted: appr.is_some_and(|a| a.permissions.contains(p)) })
                         .collect(),
                     manifest: Some(m.clone()),
                     settings_values: values,

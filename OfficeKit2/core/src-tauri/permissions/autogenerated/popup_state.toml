@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-popup-state"
+description = "Enables the popup_state command without any pre-configured scope."
+commands.allow = ["popup_state"]
+
+[[permission]]
+identifier = "deny-popup-state"
+description = "Denies the popup_state command without any pre-configured scope."
+commands.deny = ["popup_state"]

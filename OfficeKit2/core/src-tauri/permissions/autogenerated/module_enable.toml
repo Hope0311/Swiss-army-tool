@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-module-enable"
+description = "Enables the module_enable command without any pre-configured scope."
+commands.allow = ["module_enable"]
+
+[[permission]]
+identifier = "deny-module-enable"
+description = "Denies the module_enable command without any pre-configured scope."
+commands.deny = ["module_enable"]

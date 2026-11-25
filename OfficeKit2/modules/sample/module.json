@@ -1,0 +1,22 @@
+{
+  "id": "sample",
+  "name": "Sample",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "Ivan",
+  "description": "Shows every way a module can plug in",
+  "icon": "icon.svg",
+  "permissions": ["clipboard", "search", "files:pick", "files:save", "notify"],
+  "contributes": {
+    "pages": [{ "id": "main", "title": "Sample", "entry": "index.html" }],
+    "commands": [{ "id": "say-hi", "title": "Sample: say hi" }],
+    "hotkeys": [{ "id": "quick", "title": "Open Sample pop-up", "default": "Ctrl+Alt+S", "popup": "quick" }],
+    "popups": [{ "id": "quick", "entry": "popup.html", "width": 420, "height": 260 }],
+    "settings": [
+      { "key": "greeting", "label": "Greeting", "type": "text", "default": "Hello" },
+      { "key": "count", "label": "How many", "type": "number", "min": 1, "max": 10, "default": 3 },
+      { "key": "loud", "label": "Shout it", "type": "toggle", "default": false },
+      { "key": "style", "label": "Style", "type": "choice", "options": ["plain", "fancy"], "default": "plain" }
+    ]
+  }
+}

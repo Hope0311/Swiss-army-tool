@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>My Tool</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 14px/1.45 "Segoe UI", system-ui, sans-serif; margin: 0; padding: 20px 24px; }
+    button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid #8884; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>My Tool</h1>
+  <p>You clicked <b id="n">0</b> times (this number is remembered between sessions).</p>
+  <button id="go">Click me</button>
+
+  <!-- The OfficeKit SDK. It adds the global "ok" object. -->
+  <script src="/_sdk/ok.js"></script>
+  <!-- Your code goes in a separate file: pages can't run inline scripts. -->
+  <script src="index.js"></script>
+</body>
+</html>

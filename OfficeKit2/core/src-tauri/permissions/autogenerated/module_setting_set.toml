@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-module-setting-set"
+description = "Enables the module_setting_set command without any pre-configured scope."
+commands.allow = ["module_setting_set"]
+
+[[permission]]
+identifier = "deny-module-setting-set"
+description = "Denies the module_setting_set command without any pre-configured scope."
+commands.deny = ["module_setting_set"]

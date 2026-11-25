@@ -1,0 +1,37 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "shell",
+  "description": "OfficeKit own windows (main, popup). Granted by WEBVIEW label only: a window grant would also cover the module webviews that live inside that window.",
+  "local": true,
+  "webviews": [
+    "main",
+    "popup"
+  ],
+  "permissions": [
+    "core:event:default",
+    "allow-core-state",
+    "allow-modules-reload",
+    "allow-module-enable",
+    "allow-module-disable",
+    "allow-module-open",
+    "allow-module-hide-all",
+    "allow-module-set-rect",
+    "allow-modules-modal",
+    "allow-module-close",
+    "allow-module-wait",
+    "allow-module-setting-set",
+    "allow-settings-set",
+    "allow-hotkey-set",
+    "allow-search-query",
+    "allow-search-run",
+    "allow-popup-hide",
+    "allow-popup-state",
+    "allow-app-ready",
+    "allow-app-quit",
+    "allow-open-modules-folder",
+    "allow-open-data-folder",
+    "allow-autostart-get",
+    "allow-autostart-set",
+    "allow-log-line"
+  ]
+}

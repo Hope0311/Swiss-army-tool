@@ -1,0 +1,13 @@
+{
+  "id": "my-tool",
+  "name": "My Tool",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "Your name",
+  "description": "What this tool does, in one sentence",
+  "icon": "icon.svg",
+  "permissions": [],
+  "contributes": {
+    "pages": [{ "id": "main", "title": "My Tool", "entry": "index.html" }]
+  }
+}

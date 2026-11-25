@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "module",
+  "description": "Module webviews get exactly one command: module_call. Pages from our own okmod scheme count as LOCAL to Tauri (remote.urls does not apply to them), so this is granted by webview label only; the core decides what a module may do from that label.",
+  "local": true,
+  "webviews": [
+    "mod-*"
+  ],
+  "permissions": [
+    "allow-module-call"
+  ]
+}

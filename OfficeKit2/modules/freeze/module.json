@@ -1,0 +1,9 @@
+{
+  "id": "freeze",
+  "name": "Freeze",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "Ivan",
+  "description": "Test tool: an endless-loop button, to try the watchdog",
+  "contributes": { "pages": [{ "id": "main", "title": "Freeze", "entry": "index.html" }] }
+}

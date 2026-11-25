@@ -1,0 +1,422 @@
+//! `module_call`: the ONE door modules use to reach the core.
+//!
+//! Rust works out who is calling from the webview label (never from anything the module sends),
+//! checks that the method's permission is declared in the manifest AND approved by the user,
+//! and only then runs it. The shell's own JS checks are only a convenience.
+
+use std::{collections::HashMap, fs, path::PathBuf};
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use rand::RngCore;
+use serde_json::{json, Map, Value};
+use tauri::{AppHandle, Emitter, Manager, Webview};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
+
+use crate::{
+    host::{self, Kind},
+    manifest::{Manifest, API_VERSION},
+    search::PublishedItem,
+    state::{lock, Core},
+    store::{self, cerr, CallError, CallRes},
+};
+
+const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+
+/// The permission a method needs. `Some(None)` = open to every module, `None` = no such method.
+pub fn required_permission(method: &str) -> Option<Option<&'static str>> {
+    Some(match method {
+        "_hello" | "_pong" | "ping" | "ready" | "storage.get" | "storage.set" | "storage.delete" | "storage.keys" | "files.read" | "files.write"
+        | "files.list" | "files.delete" | "settings.get" | "ui.toast" | "ui.close" => None,
+        "clipboard.writeText" | "clipboard.readText" => Some("clipboard"),
+        "search.publish" => Some("search"),
+        "files.pick" | "files.readPicked" => Some("files:pick"),
+        "files.saveAs" => Some("files:save"),
+        "notify" => Some("notify"),
+        _ => return None,
+    })
+}
+
+#[tauri::command]
+pub async fn module_call(app: AppHandle, webview: Webview, method: String, args: Option<Value>) -> Result<Value, CallError> {
+    let label = webview.label().to_string();
+    let core = app.state::<Core>();
+    let denied = || cerr("denied", "OfficeKit didn't recognise this window as a module.");
+    // identity comes from the webview label, and only webviews the host itself created count
+    let module = host::module_of_label(&label).ok_or_else(denied)?;
+    let known = lock(&core.host).views.get(&label).is_some_and(|v| v.module == module);
+    if !known {
+        return Err(denied());
+    }
+    let manifest = core.active_manifest(&module).ok_or_else(|| cerr("disabled", "This module is switched off."))?;
+    check_and_run(&app, &core, &label, &manifest, &method, args.unwrap_or(Value::Null))
+}
+
+/// Permission check, then the call itself. Split out so it can be unit tested without a window.
+pub fn check_and_run(app: &AppHandle, core: &Core, label: &str, m: &Manifest, method: &str, args: Value) -> CallRes<Value> {
+    let need = required_permission(method).ok_or_else(|| cerr("unknown-method", format!("OfficeKit doesn't have a call named “{method}”.")))?;
+    if let Some(p) = need {
+        if !core.permission_ok(m, p) {
+            core.log(&format!("DENIED {} -> {method} (needs '{p}')", m.id));
+            let declared = m.permissions.iter().any(|x| x == p);
+            return Err(cerr(
+                "permission-denied",
+                if declared {
+                    format!("You haven't approved the “{p}” permission for this module yet.")
+                } else {
+                    format!("This module didn't ask for the “{p}” permission, so it can't do that.")
+                },
+            ));
+        }
+    }
+    run(app, core, label, m, method, &args)
+}
+
+fn str_arg<'a>(args: &'a Value, key: &str) -> CallRes<&'a str> {
+    args.get(key).and_then(|v| v.as_str()).ok_or_else(|| cerr("bad-args", format!("The “{key}” argument is missing or isn't text.")))
+}
+
+fn with_store<T>(core: &Core, id: &str, f: impl FnOnce(&mut store::StoreState) -> T) -> T {
+    let mut stores = lock(&core.stores);
+    let st = stores.entry(id.to_string()).or_insert_with(|| store::load_store(&core.root, id));
+    f(st)
+}
+
+fn encode_bytes(bytes: &[u8], as_kind: &str) -> CallRes<Value> {
+    if as_kind == "text" {
+        let s = String::from_utf8(bytes.to_vec()).map_err(|_| cerr("not-text", "That file isn't plain text."))?;
+        Ok(json!({ "encoding": "utf8", "data": s.strip_prefix('\u{feff}').unwrap_or(&s) }))
+    } else {
+        Ok(json!({ "encoding": "base64", "data": B64.encode(bytes) }))
+    }
+}
+
+fn decode_data(args: &Value) -> CallRes<Vec<u8>> {
+    let d = args.get("data").ok_or_else(|| cerr("bad-args", "There's no data to write."))?;
+    match d.get("encoding").and_then(|e| e.as_str()) {
+        Some("base64") => B64.decode(d.get("data").and_then(|x| x.as_str()).unwrap_or("")).map_err(|_| cerr("bad-args", "The file data isn't valid.")),
+        _ => Ok(d.get("data").and_then(|x| x.as_str()).unwrap_or("").as_bytes().to_vec()),
+    }
+}
+
+fn as_kind(args: &Value) -> &str {
+    args.get("opts").and_then(|o| o.get("as")).and_then(|a| a.as_str()).unwrap_or("text")
+}
+
+fn read_limited(p: &std::path::Path) -> CallRes<Vec<u8>> {
+    let meta = fs::metadata(p).map_err(|_| cerr("not-found", "That file doesn't exist."))?;
+    if !meta.is_file() {
+        return Err(cerr("not-found", "That isn't a file."));
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(cerr("too-big", "That file is too large (the limit is 100 MB)."));
+    }
+    fs::read(p).map_err(|e| cerr("io", format!("Couldn't read the file: {e}")))
+}
+
+fn dialog_filters(args: &Value) -> Vec<(String, Vec<String>)> {
+    args.get("opts")
+        .and_then(|o| o.get("filters"))
+        .and_then(|f| f.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|f| {
+                    let name = f.get("name")?.as_str()?.to_string();
+                    let exts = f.get("extensions")?.as_array()?.iter().filter_map(|e| e.as_str().map(|s| s.trim_start_matches('.').to_string())).collect();
+                    Some((name, exts))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn run(app: &AppHandle, core: &Core, label: &str, m: &Manifest, method: &str, args: &Value) -> CallRes<Value> {
+    let id = m.id.as_str();
+    match method {
+        "_hello" => {
+            host::mark_loaded(app, label);
+            let mut settings = Map::new();
+            for s in &m.contributes.settings {
+                if let Some(v) = core.setting_value(m, &s.key) {
+                    settings.insert(s.key.clone(), v);
+                }
+            }
+            let kind = lock(&core.host).views.get(label).map(|v| if v.kind == Kind::Popup { "popup" } else { "page" }).unwrap_or("page");
+            Ok(json!({ "id": id, "api": API_VERSION, "kind": kind, "settings": settings }))
+        }
+        "_pong" => {
+            host::pong(app, label);
+            Ok(Value::Null)
+        }
+        "ping" => Ok(json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0))),
+        "ready" => {
+            let ms = lock(&core.host).views.get(label).map(|v| v.created.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0);
+            core.log(&format!("READY {label} {ms:.0} ms after creation"));
+            let _ = app.emit_to("main", "module-ready", json!({ "id": id, "label": label, "ms": ms }));
+            if label.contains("_u_") {
+                core.log(&format!("POPUP-READY {label} {:.1}", core.start.elapsed().as_secs_f64() * 1000.0));
+            }
+            Ok(Value::Null)
+        }
+        // ---- storage
+        "storage.get" => {
+            let k = str_arg(args, "key")?;
+            Ok(with_store(core, id, |s| s.map.get(k).cloned().unwrap_or(Value::Null)))
+        }
+        "storage.set" => {
+            let k = str_arg(args, "key")?.to_string();
+            let v = args.get("value").cloned().unwrap_or(Value::Null);
+            let size = serde_json::to_vec(&v).map(|b| b.len()).unwrap_or(0);
+            if size > store::MAX_STORE_BYTES {
+                return Err(cerr("too-big", "That value is too large to store."));
+            }
+            with_store(core, id, |s| {
+                s.map.insert(k, v);
+                s.dirty = true;
+                s.last_change = std::time::Instant::now();
+            });
+            Ok(Value::Null)
+        }
+        "storage.delete" => {
+            let k = str_arg(args, "key")?;
+            with_store(core, id, |s| {
+                if s.map.remove(k).is_some() {
+                    s.dirty = true;
+                    s.last_change = std::time::Instant::now();
+                }
+            });
+            Ok(Value::Null)
+        }
+        "storage.keys" => Ok(with_store(core, id, |s| Value::Array(s.map.keys().map(|k| Value::String(k.clone())).collect()))),
+        // ---- the module's own file folder
+        "files.read" => {
+            let p = store::resolve_in_files(&store::files_dir(&core.root, id), str_arg(args, "path")?)?;
+            encode_bytes(&read_limited(&p)?, as_kind(args))
+        }
+        "files.write" => {
+            let p = store::resolve_in_files(&store::files_dir(&core.root, id), str_arg(args, "path")?)?;
+            let bytes = decode_data(args)?;
+            if bytes.len() as u64 > MAX_FILE_BYTES {
+                return Err(cerr("too-big", "That is too large to save (the limit is 100 MB)."));
+            }
+            store::atomic_write(&p, &bytes).map_err(|e| cerr("io", format!("Couldn't save the file: {e}")))?;
+            Ok(Value::Null)
+        }
+        "files.list" => {
+            let rel = args.get("path").and_then(|p| p.as_str()).unwrap_or("");
+            let base = store::files_dir(&core.root, id);
+            let dir = if rel.is_empty() || rel == "." { fs::create_dir_all(&base).ok(); base } else { store::resolve_in_files(&base, rel)? };
+            let mut out = vec![];
+            if let Ok(rd) = fs::read_dir(&dir) {
+                for e in rd.flatten() {
+                    let md = e.metadata().ok();
+                    let ft = e.file_type().ok();
+                    if ft.as_ref().is_some_and(|t| t.is_symlink()) {
+                        continue;
+                    }
+                    out.push(json!({ "name": e.file_name().to_string_lossy(), "isDir": md.as_ref().is_some_and(|m| m.is_dir()), "size": md.map(|m| m.len()).unwrap_or(0) }));
+                }
+            }
+            Ok(Value::Array(out))
+        }
+        "files.delete" => {
+            let p = store::resolve_in_files(&store::files_dir(&core.root, id), str_arg(args, "path")?)?;
+            if p.is_dir() {
+                fs::remove_dir_all(&p)
+            } else {
+                fs::remove_file(&p)
+            }
+            .map_err(|_| cerr("not-found", "That file doesn't exist."))?;
+            Ok(Value::Null)
+        }
+        // ---- settings
+        "settings.get" => Ok(core.setting_value(m, str_arg(args, "key")?).unwrap_or(Value::Null)),
+        // ---- clipboard
+        "clipboard.writeText" => {
+            let t = str_arg(args, "text")?.to_string();
+            app.clipboard().write_text(t).map_err(|e| cerr("io", format!("Couldn't copy: {e}")))?;
+            Ok(Value::Null)
+        }
+        "clipboard.readText" => Ok(json!(app.clipboard().read_text().unwrap_or_default())),
+        // ---- Quick Search
+        "search.publish" => {
+            let items: Vec<PublishedItem> = serde_json::from_value(args.get("items").cloned().unwrap_or(Value::Null))
+                .map_err(|_| cerr("bad-args", "Each Quick Search item needs an id and a title (text)."))?;
+            let n = lock(&core.search).publish(id, items).map_err(|e| cerr("bad-args", e))?;
+            // keep them for next time, so Quick Search still finds them before the module is opened
+            if let Ok(bytes) = serde_json::to_vec(args.get("items").unwrap_or(&Value::Null)) {
+                let _ = store::atomic_write(&core.root.join("data").join(id).join("search.json"), &bytes);
+            }
+            Ok(json!(n))
+        }
+        // ---- native dialogs
+        "files.pick" => {
+            let mut d = app.dialog().file();
+            if let Some(w) = app.get_window("main") {
+                d = d.set_parent(&w);
+            }
+            for (name, exts) in dialog_filters(args) {
+                let refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+                d = d.add_filter(name, &refs);
+            }
+            let multiple = args.get("opts").and_then(|o| o.get("multiple")).and_then(|b| b.as_bool()).unwrap_or(false);
+            let paths: Vec<PathBuf> = if multiple {
+                d.blocking_pick_files().unwrap_or_default().into_iter().filter_map(|f| f.into_path().ok()).collect()
+            } else {
+                d.blocking_pick_file().and_then(|f| f.into_path().ok()).into_iter().collect()
+            };
+            let mut out = vec![];
+            for p in paths {
+                let mut raw = [0u8; 16];
+                rand::thread_rng().fill_bytes(&mut raw);
+                let handle: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let size = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                lock(&core.picks).insert(handle.clone(), (id.to_string(), p));
+                out.push(json!({ "handle": handle, "name": name, "size": size }));
+            }
+            Ok(Value::Array(out))
+        }
+        "files.readPicked" => {
+            let h = str_arg(args, "handle")?;
+            let path = lock(&core.picks).get(h).filter(|(owner, _)| owner == id).map(|(_, p)| p.clone());
+            let path = path.ok_or_else(|| cerr("bad-handle", "That file handle isn't valid any more. Ask the user to choose the file again."))?;
+            encode_bytes(&read_limited(&path)?, as_kind(args))
+        }
+        "files.saveAs" => {
+            let bytes = decode_data(args)?;
+            let mut d = app.dialog().file();
+            if let Some(w) = app.get_window("main") {
+                d = d.set_parent(&w);
+            }
+            if let Some(n) = args.get("opts").and_then(|o| o.get("defaultName")).and_then(|n| n.as_str()) {
+                d = d.set_file_name(n);
+            }
+            for (name, exts) in dialog_filters(args) {
+                let refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+                d = d.add_filter(name, &refs);
+            }
+            match d.blocking_save_file().and_then(|f| f.into_path().ok()) {
+                None => Ok(json!({ "saved": false })),
+                Some(p) => {
+                    store::atomic_write(&p, &bytes).map_err(|e| cerr("io", format!("Couldn't save the file: {e}")))?;
+                    Ok(json!({ "saved": true, "name": p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() }))
+                }
+            }
+        }
+        "notify" => {
+            let title = str_arg(args, "title")?.to_string();
+            let body = args.get("body").and_then(|b| b.as_str()).unwrap_or("").to_string();
+            app.notification().builder().title(title).body(body).show().map_err(|e| cerr("io", format!("Couldn't show the notification: {e}")))?;
+            Ok(Value::Null)
+        }
+        // ---- the core's own UI
+        "ui.toast" => {
+            let t: String = str_arg(args, "text")?.chars().take(300).collect();
+            let name = m.name.clone();
+            let _ = app.emit_to("main", "toast", json!({ "text": t, "module": name }));
+            Ok(Value::Null)
+        }
+        "ui.close" => {
+            if lock(&core.host).views.get(label).is_some_and(|v| v.kind == Kind::Popup) {
+                host::hide_popup(app);
+            }
+            Ok(Value::Null)
+        }
+        _ => Err(cerr("unknown-method", format!("OfficeKit doesn't have a call named “{method}”."))),
+    }
+}
+
+/// Persisted Quick Search items for modules that haven't published yet this session.
+pub fn load_persisted_search(core: &Core) {
+    let ids: Vec<String> = lock(&core.mods).iter().map(|m| m.id.clone()).collect();
+    let mut have: HashMap<String, bool> = lock(&core.search).published.keys().map(|k| (k.clone(), true)).collect();
+    for id in ids {
+        if have.contains_key(&id) || core.active_manifest(&id).is_none() {
+            continue;
+        }
+        if let Some(text) = store::read_text(&core.root.join("data").join(&id).join("search.json")) {
+            if let Ok(items) = serde_json::from_str::<Vec<PublishedItem>>(&text) {
+                let _ = lock(&core.search).publish(&id, items);
+            }
+        }
+        have.insert(id, true);
+    }
+}
+
+pub fn flush_all_stores(core: &Core) {
+    let mut stores = lock(&core.stores);
+    for (id, st) in stores.iter_mut() {
+        store::flush_store(&core.root, id, st);
+    }
+}
+
+pub fn start_store_flusher(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let core = app.state::<Core>();
+        let mut stores = lock(&core.stores);
+        for (id, st) in stores.iter_mut() {
+            // debounce: write when it has been quiet for 250 ms
+            if st.dirty && st.last_change.elapsed() >= std::time::Duration::from_millis(250) {
+                store::flush_store(&core.root, id, st);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_method_has_a_declared_permission_rule() {
+        assert_eq!(required_permission("clipboard.readText"), Some(Some("clipboard")));
+        assert_eq!(required_permission("search.publish"), Some(Some("search")));
+        assert_eq!(required_permission("files.pick"), Some(Some("files:pick")));
+        assert_eq!(required_permission("files.saveAs"), Some(Some("files:save")));
+        assert_eq!(required_permission("notify"), Some(Some("notify")));
+        assert_eq!(required_permission("storage.get"), Some(None));
+        assert_eq!(required_permission("tauri.exit"), None);
+        assert_eq!(required_permission(""), None);
+    }
+
+    #[test]
+    fn permission_needs_declared_and_approved() {
+        use crate::state::Approval;
+        let m: Manifest = serde_json::from_str(r#"{"id":"demo","name":"D","version":"0.1.0","api":1,"permissions":["clipboard","notify"]}"#).unwrap();
+        let core = Core::new(std::env::temp_dir().join("ok2-perm-test"), false, vec![]);
+        // declared but not approved
+        assert!(!core.permission_ok(&m, "clipboard"));
+        lock(&core.settings).approvals.insert("demo".into(), Approval { version: "0.1.0".into(), permissions: vec!["clipboard".into(), "files:save".into()] });
+        // declared + approved
+        assert!(core.permission_ok(&m, "clipboard"));
+        // declared, not approved
+        assert!(!core.permission_ok(&m, "notify"));
+        // approved but never declared (a hand-edited approval can't widen a manifest)
+        assert!(!core.permission_ok(&m, "files:save"));
+        // not declared, not approved
+        assert!(!core.permission_ok(&m, "search"));
+    }
+
+    #[test]
+    fn bytes_roundtrip_through_base64() {
+        let v = encode_bytes(&[0, 1, 2, 255], "bytes").unwrap();
+        assert_eq!(v["encoding"], "base64");
+        let back = decode_data(&json!({ "data": v })).unwrap();
+        assert_eq!(back, vec![0, 1, 2, 255]);
+        assert!(encode_bytes(&[0xff, 0xfe, 0xfd], "text").is_err());
+        assert_eq!(encode_bytes("héllo".as_bytes(), "text").unwrap()["data"], "héllo");
+    }
+
+    #[test]
+    fn search_module_index_is_per_module() {
+        let mut idx = crate::search::SearchIndex::default();
+        idx.publish("a", vec![PublishedItem { id: "1".into(), title: "One".into(), subtitle: None, keywords: None }]).unwrap();
+        idx.publish("b", vec![PublishedItem { id: "2".into(), title: "Two".into(), subtitle: None, keywords: None }]).unwrap();
+        idx.publish("a", vec![]).unwrap();
+        assert!(idx.published["a"].is_empty());
+        assert_eq!(idx.published["b"].len(), 1);
+    }
+}

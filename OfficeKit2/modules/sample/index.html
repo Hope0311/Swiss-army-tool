@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sample</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 14px/1.45 "Segoe UI", system-ui, sans-serif; margin: 0; padding: 18px 22px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    p.dim { color: #778; margin: 0 0 14px; }
+    .grid { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid #8884; background: #8881; cursor: pointer; }
+    button:hover { background: #2563eb22; }
+    pre { background: #8881; padding: 10px; border-radius: 8px; min-height: 120px; max-height: 260px; overflow: auto; white-space: pre-wrap; }
+    textarea { width: 100%; box-sizing: border-box; font: inherit; }
+  </style>
+</head>
+<body>
+  <h1>Sample module</h1>
+  <p class="dim">Uses every way a module can plug into OfficeKit. Read <code>index.js</code> next to this file to see how.</p>
+  <textarea id="text" rows="2">Hello from the Sample module</textarea>
+  <div class="grid">
+    <button id="copy">Copy text</button>
+    <button id="paste">Read clipboard</button>
+    <button id="store">Save in storage</button>
+    <button id="load">Load from storage</button>
+    <button id="fwrite">Write a file</button>
+    <button id="fread">Read + list files</button>
+    <button id="pick">Pick a file…</button>
+    <button id="save">Save as…</button>
+    <button id="notify">Notify</button>
+    <button id="toast">Toast</button>
+    <button id="settings">Show my settings</button>
+    <button id="publish">Publish Quick Search items</button>
+  </div>
+  <pre id="out"></pre>
+  <script src="/_sdk/ok.js"></script>
+  <script src="index.js"></script>
+</body>
+</html>

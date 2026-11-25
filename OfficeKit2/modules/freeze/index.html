@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Freeze</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 14px "Segoe UI", system-ui, sans-serif; padding: 18px 22px; }
+    button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid #8884; background: #c6282822; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h2>Freeze test</h2>
+  <p>This button runs an endless loop. OfficeKit should notice within a few seconds and offer to close this tool, while everything else keeps working.</p>
+  <button id="go">Freeze this tool (endless loop)</button>
+  <p id="s">idle</p>
+  <script src="/_sdk/ok.js"></script>
+  <script src="index.js"></script>
+</body>
+</html>

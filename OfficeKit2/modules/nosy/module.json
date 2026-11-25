@@ -1,0 +1,10 @@
+{
+  "id": "nosy",
+  "name": "Nosy",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "Ivan",
+  "description": "Test tool: tries to break out. Every check should say PASS (blocked).",
+  "permissions": ["clipboard", "notify"],
+  "contributes": { "pages": [{ "id": "main", "title": "Nosy", "entry": "index.html" }] }
+}

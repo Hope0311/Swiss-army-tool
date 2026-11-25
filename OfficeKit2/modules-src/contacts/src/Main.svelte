@@ -7,7 +7,7 @@
   import { change, copyText, load, newContactId, publishAll, relationships } from "./lib/store";
 
   const PAGE = 100;
-  let data = $state<Data>(emptyData());
+  let data = $state.raw<Data>(emptyData());
   let query = $state("");
   let rel = $state("");
   let company = $state("");

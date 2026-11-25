@@ -234,6 +234,13 @@ fn popups(app: &AppHandle, core: &Core) {
         check(core, &format!("{accel} is registered for {key}"), r.is_some_and(|r| r.accel == accel && r.error.is_none()), format!("{:?}", r.map(|r| (&r.accel, &r.error))));
     }
 
+    // the permission prompt uses plain words for the new permissions and for reading Contacts' data
+    let infos = core.module_infos();
+    let words = |id: &str, want: &str| infos.iter().find(|m| m.id == id).is_some_and(|m| m.permissions.iter().any(|p| p.text == want));
+    check(core, "the permission prompt for Reminders says “Show reminders and alerts at times it sets, even when OfficeKit is in the background”", words("reminders", "Show reminders and alerts at times it sets, even when OfficeKit is in the background"), "wording from the module list the prompt draws");
+    check(core, "the permission prompt for Templates says “Read names, companies and emails from Contacts”", words("templates", "Read names, companies and emails from Contacts"), "the reading of another module's data is shown like a permission");
+    check(core, "the permission prompt for Contacts says “Start an email in your email app”", words("contacts", "Start an email in your email app"), "wording from the module list the prompt draws");
+
     // Reminders
     clear_key(core, "reminders", "p3-preview");
     let _ = host::show_module_popup(app, "reminders", "quick");
@@ -257,7 +264,7 @@ fn popups(app: &AppHandle, core: &Core) {
     eval_in(app, "mod-todo_u_quick", TODO_POPUP);
     let seen = wait_file(core, "todo", "todo.json", &|s| s.contains("popup task"), 4000);
     let understood = wait_for(core, "todo", "p3-understood", 1500).and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
-    check(core, "Ctrl+Alt+D pop-up: typing “popup task fri” shows what was understood and Enter adds the task", seen.is_some() && understood.starts_with("Due ") && understood.contains("Fri"), format!("understood “{understood}”"));
+    check(core, "Ctrl+Alt+D pop-up: typing “popup task fri” shows what was understood and Enter adds the task", seen.is_some() && understood.starts_with("Due ") && (understood.contains("Fri") || understood.contains("tomorrow") || understood.contains("today")), format!("understood “{understood}”"));
     sleep(1100);
     host::hide_popup(app);
 
@@ -337,12 +344,16 @@ const CONTACT_SEARCH_BENCH: &str = r#"(async()=>{const el=document.getElementByI
   const s=a=>{a.sort((x,y)=>x-y);return {median:+a[a.length>>1].toFixed(2),p95:+a[Math.floor(a.length*0.95)].toFixed(2),max:+a[a.length-1].toFixed(2)}};
   await ok.storage.set('bench-csearch',{n:qs.length,work:s(work),frame:s(frame),counts});})()"#;
 
-fn contacts_5000(app: &AppHandle, core: &Core) {
+fn seed_contacts_5000(core: &Core) {
     let mut rows = vec![];
     for i in 0..5000 {
         rows.push(json!({"id":format!("p{i}"),"name":format!("Person {i} Lastname{}", i*7),"company":format!("Company {}", i % 300),"department":"Ops","title":"Officer","relationship":"Client","phone":format!("012-{}", 1_000_000 + i),"email":format!("person{i}@company{}.my", i % 300),"remark":"some remark text about this contact"}));
     }
     write(core, "contacts", "contacts.json", &serde_json::to_string(&json!({"version":1,"contacts":rows})).unwrap());
+}
+
+fn contacts_5000(app: &AppHandle, core: &Core) {
+    seed_contacts_5000(core);
     host::destroy_module(app, "contacts");
     let _ = windows::ensure_main(app);
     sleep(2500);
@@ -539,5 +550,44 @@ pub fn memory(app: &AppHandle, core: &Core, stage: &dyn Fn(&str, u64)) {
         host::destroy_module(app, m);
         sleep(1500);
     }
+    seed_contacts_5000(core);
+    let _ = host::open_page(app, "contacts", None);
+    let _ = tauri::Emitter::emit_to(app, "main", "navigate", json!({ "kind": "module", "id": "contacts", "label": "mod-contacts" }));
+    wait_log(core, "READY mod-contacts", 15000);
+    stage("contacts5000-open", 4000);
+    host::destroy_module(app, "contacts");
+    sleep(1000);
     stage("done", 500);
+}
+
+// ---------------------------------------------------------------- a real mouse click on an alert
+
+/// Shows an alert, works out where its "Snooze 10 min" button is on the screen and asks the harness (which owns the mouse) to click there.
+pub fn click(app: &AppHandle, core: &Core) {
+    host::destroy_parent(app, "main");
+    if let Some(w) = app.get_window("main") {
+        let _ = w.destroy();
+    }
+    sleep(800);
+    let _ = sched::set(app, core, "reminders", job("r:click", "real mouse click test", sched::now_ms() + 3000, "none"));
+    wait_log(core, "ALERT-DRAWN 1 epoch", 15000);
+    sleep(500);
+    eval_in(
+        app,
+        "alert",
+        "(async()=>{const b=[...document.querySelectorAll('.card button')].find(x=>x.textContent.trim().startsWith('Snooze 10'));if(!b)return;const r=b.getBoundingClientRect();await window.__TAURI_INTERNALS__.invoke('alert_ready',{shown:2100000000+Math.round(r.left+r.width/2)*1000+Math.round(r.top+r.height/2)});})()",
+    );
+    wait_log(core, "ALERT-DRAWN 21", 4000);
+    let v = log_text(core).lines().rev().find_map(|l| l.split("ALERT-DRAWN ").nth(1)?.split_whitespace().next()?.parse::<u64>().ok().filter(|v| *v >= 2_100_000_000));
+    let Some(v) = v else { return check(core, "a real mouse click on an alert's Snooze button", false, "couldn't find the button") };
+    let (cx, cy) = (((v - 2_100_000_000) / 1000) as f64, ((v - 2_100_000_000) % 1000) as f64);
+    let Some(win) = app.get_window("alert") else { return check(core, "a real mouse click on an alert's Snooze button", false, "no alert window") };
+    let (pos, sf) = (win.inner_position().unwrap_or_default(), win.scale_factor().unwrap_or(1.0));
+    let (x, y) = (pos.x as f64 + cx * sf, pos.y as f64 + cy * sf);
+    let n0 = count_log(core, "ALERT-ANSWER");
+    core.log(&format!("CLICKME {} {}", x.round(), y.round()));
+    let answered = wait_log_count(core, "ALERT-ANSWER", n0 + 1, 12000);
+    let snoozed = sched::list(core, "reminders").into_iter().find(|j| j.id == "r:click").and_then(|j| j.snoozed).is_some();
+    check(core, "a real mouse click on the alert's Snooze 10 min button works (the alert window doesn't take the keyboard focus, and clicks still land)", answered && snoozed, format!("button at screen ({x:.0}, {y:.0}); answered: {answered}, snoozed: {snoozed}"));
+    core.log("P3-DONE");
 }

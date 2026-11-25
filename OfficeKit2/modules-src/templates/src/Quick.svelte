@@ -6,7 +6,7 @@
   import { emptyData, find, fieldsToFill, type Data, type Person, type Template } from "./lib/model";
   import { copyFilled, load, people as loadPeople } from "./lib/store";
 
-  let data = $state<Data>(emptyData());
+  let data = $state.raw<Data>(emptyData());
   let people = $state<Person[]>([]);
   let q = $state("");
   let sel = $state(0);

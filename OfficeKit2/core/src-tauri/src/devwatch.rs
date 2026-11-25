@@ -2,6 +2,7 @@
 //! A changed `module.json` also triggers a rescan (so a new hotkey, page or permission shows up at once).
 //! Release builds never start this (the thread isn't even compiled in).
 
+#[cfg_attr(not(debug_assertions), allow(unused_imports))]
 use std::{
     fs,
     path::Path,

@@ -13,13 +13,15 @@
 #   powershell -File scripts/measure.ps1 -Mode missed          # Phase 3: jobs that came due while OfficeKit was closed -> ONE grouped "You missed 4 reminders" alert after the restart
 #   powershell -File scripts/measure.ps1 -Mode everyday-idle   # Phase 3: all modules installed and closed + 50 scheduled jobs: memory and CPU
 #   powershell -File scripts/measure.ps1 -Mode everyday-mem    # Phase 3: memory with each of the four new modules open
+#   powershell -File scripts/measure.ps1 -Mode everyday-keys   # Phase 3: really presses Ctrl+Alt+R / D / T / C and checks each one opens its own pop-up
+#   powershell -File scripts/measure.ps1 -Mode everyday-click  # Phase 3: a REAL mouse click on an alert button
 #   powershell -File scripts/measure.ps1 -Mode notes-typed     # a typed command ("n buy toner") as the very first thing after a fresh start
 #
 # Pass -Exe to test another build. By default the "fast" profile build is used; build with
 #   cargo build --profile fast --features tauri/custom-protocol     (quick)   or   npm run tauri build -- --no-bundle   (release)
 # Memory = private working set (Task Manager "Details" default), summed over the app + every msedgewebview2.exe under it.
 param(
-  [ValidateSet("show","nosy", "auto", "idle", "cold", "hotkey", "notes", "notes-typed", "ui", "datadir", "everyday", "missed", "everyday-idle", "everyday-mem")][string]$Mode = "nosy",
+  [ValidateSet("show","nosy", "auto", "idle", "cold", "hotkey", "notes", "notes-typed", "ui", "datadir", "everyday", "missed", "everyday-idle", "everyday-mem", "everyday-keys", "everyday-click")][string]$Mode = "nosy",
   [switch]$Dummies, [switch]$Popup, [string]$Exe = "", [int]$IdleSecs = 8, [int]$NoteCount = 1000, [string[]]$Extra = @()
 )
 $ErrorActionPreference = "Stop"
@@ -310,7 +312,7 @@ if ($Mode -eq "missed") {
   foreach ($m in "reminders", "todo") {
     $f = "$run\OfficeKit2-data\data\$m\.core\schedule.json"
     if (Test-Path $f) {
-      $j = @(Get-Content $f -Raw | ConvertFrom-Json)
+      $j = @((Get-Content $f -Raw | ConvertFrom-Json) | ForEach-Object { $_ })
       foreach ($x in $j) { $x.at = $past; $x.anchor = $past }
       (ConvertTo-Json -InputObject $j -Depth 6) | Set-Content $f -Encoding UTF8
       Write-Output ("moved {0} saved job(s) of {1} ten minutes into the past" -f $j.Count, $m)
@@ -338,7 +340,7 @@ if ($Mode -eq "everyday-idle") {
   $p, $sw = Start-App
   $deadline = (Get-Date).AddSeconds(90)
   while ((Get-Date) -lt $deadline -and -not $p.HasExited) { if ((Test-Path $log) -and (Select-String -Path $log -Pattern "STAGE idle50" -Quiet)) { break }; Start-Sleep -Milliseconds 300 }
-  Start-Sleep -Seconds 3
+  Start-Sleep -Seconds 8
   foreach ($i in 1..3) { $m = Mem $p.Id; Write-Output ("idle with all 8 modules installed and closed + 50 scheduled jobs (pop-up created): private {0} MB | {1} processes ({2} WebView2)" -f $m.PrivateMB, $m.Procs, $m.WebView2); Start-Sleep 1 }
   # CPU: ten samples of the whole process tree, one second apart
   $ids = Descendants $p.Id; $cpu = @()
@@ -354,7 +356,51 @@ if ($Mode -eq "everyday-idle") {
 
 if ($Mode -eq "everyday-mem") {
   $mem = Run-Staged "p3-memory" "STAGE|READY|WEBVIEWS|failed|ERROR|P3" -withPopup
-  foreach ($m in "reminders", "todo", "templates", "contacts") { if ($mem["idle"] -and $mem["$m-open"]) { Write-Output ("Extra memory with {0} open: {1:N1} MB (idle {2} MB -> open {3} MB)" -f $m, ($mem["$m-open"].PrivateMB - $mem["idle"].PrivateMB), $mem["idle"].PrivateMB, $mem["$m-open"].PrivateMB) } }
+  foreach ($m in "reminders", "todo", "templates", "contacts", "contacts5000") { if ($mem["idle"] -and $mem["$m-open"]) { Write-Output ("Extra memory with {0} open: {1:N1} MB (idle {2} MB -> open {3} MB)" -f $m, ($mem["$m-open"].PrivateMB - $mem["idle"].PrivateMB), $mem["idle"].PrivateMB, $mem["$m-open"].PrivateMB) } }
+}
+
+if ($Mode -eq "everyday-keys") {
+  $env:OK_AUTOTEST = "idle"; Remove-Item Env:OK_NOPOPUP -ErrorAction SilentlyContinue
+  $p, $sw = Start-App
+  Start-Sleep -Seconds 7
+  $combos = [ordered]@{ "reminders:quick" = 0x52; "todo:quick" = 0x44; "templates:quick" = 0x54; "contacts:quick" = 0x43 }
+  $bad = 0
+  foreach ($k in $combos.Keys) {
+    $before = @(Select-String -Path $log -Pattern "HOTKEY $k" -ErrorAction SilentlyContinue).Count
+    Press @(0x11, 0x12, $combos[$k])
+    Start-Sleep -Milliseconds 2200
+    $after = @(Select-String -Path $log -Pattern "HOTKEY $k" -ErrorAction SilentlyContinue).Count
+    $created = @(Select-String -Path $log -Pattern "POPUP-READY mod-$($k.Split(':')[0])_u_quick" -ErrorAction SilentlyContinue).Count
+    $okk = ($after -gt $before) -and ($created -ge 1)
+    if (-not $okk) { $bad++ }
+    Write-Output ("Ctrl+Alt+{0}: {1} -> {2}" -f [char]$combos[$k], $k, $(if ($okk) { "opened its pop-up (key press seen by OfficeKit, pop-up page ready)" } else { "FAILED (hotkey seen: $($after -gt $before), pop-up ready: $created)" }))
+  }
+  Get-Content $log | Where-Object { $_ -match "HOTKEY|POPUP-READY|failed" } | ForEach-Object { $_.Trim() }
+  Stop-App $p
+  Write-Output ("everyday-keys: " + $(if ($bad -eq 0) { "PASS" } else { "FAIL" }))
+  if ($bad -gt 0) { exit 1 }
+}
+
+if ($Mode -eq "everyday-click") {
+  Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class M2 { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e); }
+"@
+  $env:OK_AUTOTEST = "p3-click"; Remove-Item Env:OK_NOPOPUP -ErrorAction SilentlyContinue
+  $p, $sw = Start-App
+  $clicked = $false; $deadline = (Get-Date).AddSeconds(60)
+  while ((Get-Date) -lt $deadline -and -not $p.HasExited) {
+    if (-not $clicked -and (Test-Path $log)) {
+      $l = Select-String -Path $log -Pattern "CLICKME (\d+) (\d+)" -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($l) { $x = [int]$l.Matches[0].Groups[1].Value; $y = [int]$l.Matches[0].Groups[2].Value; [M2]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 150; [M2]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [M2]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); $clicked = $true; Write-Output "clicked at $x,$y" }
+    }
+    if ((Test-Path $log) -and (Select-String -Path $log -Pattern "P3-DONE" -Quiet)) { break }
+    Start-Sleep -Milliseconds 200
+  }
+  $res = Get-Content $log | Where-Object { $_ -match "\] UI (PASS|FAIL)" }
+  $res | ForEach-Object { $_.Trim() }
+  Stop-App $p
+  if (@($res | Where-Object { $_ -match "UI PASS" }).Count -ne 1) { Write-Output "everyday-click: FAIL"; exit 1 } else { Write-Output "everyday-click: PASS" }
 }
 
 if ($Mode -eq "notes-typed") {

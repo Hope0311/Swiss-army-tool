@@ -19,5 +19,8 @@
   "include": [
     "src",
     "../_shared"
+  ],
+  "exclude": [
+    "../_shared/**/*.test.ts"
   ]
 }

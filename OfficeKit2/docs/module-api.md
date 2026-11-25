@@ -56,6 +56,7 @@ OfficeKit is strict: a field it doesn't know is an error (so typos get caught), 
 | `description` | no | Up to 300 characters. |
 | `icon` | no | A file inside the folder (for example `icon.svg`). |
 | `permissions` | no | A list from the table below. An unknown permission makes the module Broken. |
+| `uses` | no | Data you read from another module, as `"module-id/share-id"` (up to 8). The user approves each one like a permission. See "Shared data between modules". |
 | `contributes` | no | What the module adds (below). |
 
 ### `contributes`
@@ -106,6 +107,9 @@ A module can use a permission only if it is **declared in `module.json`** and **
 | `files:pick` | Ask you to choose files, then read the ones you choose | `ok.files.pick`, `ok.files.readPicked` |
 | `files:save` | Ask you where to save a file, then save it there | `ok.files.saveAs` |
 | `notify` | Show Windows notifications | `ok.notify` |
+| `schedule` | Show reminders and alerts at times it sets, even when OfficeKit is in the background | `ok.schedule.*`. Also lets OfficeKit show a Windows notification for the alert (so `notify` is implied for alerts, and you don't need to ask for it). |
+| `email` | Start an email in your email app | `ok.os.email` |
+| *each `uses` entry* | Read names, companies and emails from Contacts (the wording comes from the other module's `title`) | `ok.share.get` for exactly that `module/share` |
 
 Storage, the module's own files, settings, events, toasts and `ok.ready` need no permission.
 
@@ -148,6 +152,11 @@ Every call returns a promise. A failure rejects with `{ code, message }` where `
 | `ok.files.readPicked(handle, {as})` | `files:pick` | Reads a file the user picked. The module never learns the real path, and a handle only works for the module that received it. |
 | `ok.files.saveAs({defaultName?, filters?}, data)` | `files:save` | Shows the save dialog, then writes `data`. Returns `{saved, name?}`. |
 | `ok.notify(title, body?)` | `notify` | A Windows notification. |
+| `ok.schedule.set(job)` / `cancel(id)` / `list()` | `schedule` | Alerts at a time you choose, kept by OfficeKit itself (they fire when your module isn't open). See "Alerts that fire on time". |
+| `ok.clipboard.writeHtml(html, text)` | `clipboard` | Puts formatted text **and** plain text on the clipboard, so pasting into Outlook or Word keeps the formatting. `<script>`, event handlers (`onclick=…`) and `javascript:` links are removed first. Up to 1 MB. |
+| `ok.os.email(address, {subject?})` | `email` | Opens the person's email app with a new message to **one plain address**. A second address, a name, a line break, extra headers or any other kind of link is refused (`bad-args`). The subject is cut to 200 characters and encoded. |
+| `ok.share.publish(share, rows)` / `ok.share.get("module/share")` | see below | Data one module offers another. See "Shared data between modules". |
+| `ok.ui.badge(count)` | none | A number next to this module's entry in the sidebar (0 removes it; up to 999). |
 | `ok.broadcast(name, data?)` | none | Sends an event to this module's **other** open pages and pop-ups. It can never reach another module: OfficeKit decides who "this module" is from the window the call came from. See "Talking between a module's own pages". |
 | `ok.done()` | none | A typed command that ran in a hidden page has finished; OfficeKit closes the page. Does nothing in a normal page. |
 | `ok.ui.toast(text)` | none | A short message in OfficeKit's status bar. |
@@ -166,6 +175,9 @@ OfficeKit sends events only to the module's own windows:
 | `command` | `{commandId}` from a Quick Search command or hotkey, or `{itemId}` for a published item | The user ran something that belongs to this module. If the page is still loading, the event waits and arrives as soon as you call `ok.on("command", ...)`. |
 | `settings.changed` | `{key, value}` | The user changed one of the module's settings. |
 | `theme.changed` | `{theme}` (`"system"`, `"light"` or `"dark"`) | The user changed the theme in Settings → General. The SDK already updates `<html data-theme>` for you; listen only if you draw something yourself (a canvas, say). |
+| `schedule.action` | `{jobId, actionId}` | The person pressed one of **your** buttons on one of your alerts. If none of your pages is open, OfficeKit starts a hidden page of yours (the first typed command's `entry`, else your first page) and gives it the event, then the page should call `ok.done()`. |
+| `schedule.fired` | `{jobId}` (and `{jobId, missed: true, next}` after a grouped "you missed…" alert was dismissed) | A job fired. Optional: only to refresh an open page. |
+| `share.changed` | `{share: "module/share"}` | Data you read with `uses` was republished. |
 | *your own names* | whatever you sent | Events sent by `ok.broadcast` from another page of the same module. |
 
 #### The `command` event
@@ -190,6 +202,58 @@ ok.on("notes.changed", ({ files }) => reload(files));
 ```
 
 Rules: the name is 1 to 64 letters, digits, `.`, `-`, `_` or `:`, and can't be one OfficeKit sends itself (`command`, `settings.changed`, `theme.changed`). The data is JSON up to 256 KB. The sender doesn't get its own message. A page that isn't open simply misses it (so always keep the truth in storage or files, and treat the event as "go and look").
+
+### Alerts that fire on time (`ok.schedule`, permission `schedule`)
+
+Reminders and timers must go off even when your module isn't open, the main window is closed to the tray, or OfficeKit unloaded your pages for being idle. So the **clock lives in OfficeKit**, not in your page.
+
+```js
+await ok.schedule.set({
+  id: "r:42",                       // yours alone: another module's "r:42" is a different job
+  at: Date.now() + 20 * 60 * 1000,  // milliseconds since 1970
+  repeat: "none",                   // none | daily | weekdays | weekly | monthly | yearly (calendar maths in local time)
+  title: "Call Ahmad",              // plain text
+  body: "About the quote",          // optional, plain text
+  actions: [{ id: "done", label: "Done" }],  // up to 3 buttons
+  snooze: [10, 60],                 // minutes: OfficeKit shows "Snooze 10 min" and "Snooze 1 hour" and does the snoozing itself
+});
+ok.on("schedule.action", ({ jobId, actionId }) => { /* the person pressed Done */ });
+await ok.schedule.list();    // your own jobs only
+await ok.schedule.cancel("r:42");
+```
+
+- Jobs are saved by OfficeKit in `data\<id>\.core\schedule.json`, **outside** the folder `ok.files` can reach, so a bug (or an attack) in a module can't corrupt or read the schedule. A job with the same `id` is replaced. Up to 500 jobs per module.
+- One timer sleeps until the next job is due (it checks at most every 30 seconds, to notice a PC that was asleep). It never polls every second.
+- When a job is due OfficeKit shows **its own alert window**, always on top near the tray corner: your icon and name, the title and body, your buttons, the snooze buttons and **Dismiss**. Several alerts stack. It also sends a Windows notification, so a missed alert is still in the action centre.
+- **The alert window is OfficeKit's, never yours.** Title, body and button labels are shown as **plain text**: `<b>` and `<script>` appear as those characters, and there are no links. Titles are cut to 200 characters, bodies to 1,000 and labels to 24; control and right-to-left override characters are dropped. Your button ids can't be `snooze` or `dismiss`.
+- **Repeating jobs** move to their next time when the alert is answered (a button or Dismiss; a snooze keeps the repeat). If you move a repeating job on yourself, pass `anchor` (the original time) so month ends and daylight-saving changes stay right.
+- **Missed jobs** (the PC was asleep or OfficeKit wasn't running for more than a minute after the due time) are shown once, on the next start, as **one** alert, “You missed 3 reminders”, with the list. A repeating job doesn't fire once for every missed occurrence: it just moves to its next time.
+- A job of a module that is switched off, or whose permissions aren't approved, doesn't fire. It is kept and carries on when the module is turned back on.
+
+### Shared data between modules
+
+Contacts and Templates are separate, isolated modules, but Templates can suggest the names from Contacts. One module **offers**, another **uses**, and the person approves it:
+
+```json
+// Contacts' module.json
+"contributes": { "shares": [{ "id": "people", "title": "names, companies and emails", "fields": ["name", "company", "email"] }] }
+
+// Templates' module.json
+"uses": ["contacts/people"]
+```
+
+```js
+await ok.share.publish("people", rows);            // Contacts, after every change: [{name, company, email}, …]
+const people = await ok.share.get("contacts/people");   // Templates: [] when Contacts isn't installed or switched on
+ok.on("share.changed", async () => { /* read again */ });
+```
+
+- The prompt shows the `uses` in plain words: “Read names, companies and emails from Contacts”. Templates must work when Contacts isn't there, because `get` just returns `[]`.
+- **Enforced in Rust:** the consumer must list the exact `module/share` **and** have it approved; the provider can only publish a share it declares; every row is cut down to the declared fields (as text, up to 300 characters each) and a share holds at most 20,000 rows. The rows are kept in the provider's `.core` folder, so they're there without opening the provider.
+
+### Quick Search items that open a pop-up
+
+`ok.search.publish([{ id, title, subtitle?, keywords?, popup? }])`: with `popup: "quick"` (one of your pop-up ids), choosing the item opens that pop-up and sends it `command {itemId}`, instead of opening your main page. Templates uses this to open its fill form.
 
 ## Make it look native: `/_sdk/ok.css`
 

@@ -6,7 +6,7 @@
   import { changedIds, counts, dueLabel, emptyData, isOverdue, moveBefore, moveByKey, parseQuickAdd, describeUnderstood, viewTasks, type Data, type Task, type View } from "./lib/model";
   import { add, change, clearAllDone, handleAction, load, sync, toggleDone } from "./lib/store";
 
-  let data = $state<Data>(emptyData());
+  let data = $state.raw<Data>(emptyData());
   let view = $state<View>("today");
   let input = $state("");
   let remind = $state(false);
@@ -214,11 +214,13 @@
     </nav>
 
     <div class="card list-wrap scroll">
-      <ul class="tasks" aria-label="Tasks" ondragover={(e) => canReorder && dragId && (e.preventDefault(), (overId = "__end"))} ondrop={() => overId === "__end" && dropOn(null)}>
+      <ul class="tasks" role="listbox" aria-label="Tasks" ondragover={(e) => canReorder && dragId && (e.preventDefault(), (overId = "__end"))} ondrop={() => overId === "__end" && dropOn(null)}>
         {#each shown as t (t.id)}
           <li
             id={"t-" + t.id}
             class="task"
+            role="option"
+            aria-selected={editing === t.id}
             class:late={isOverdue(t, now)}
             class:over={overId === t.id}
             class:focus={focusId === t.id}

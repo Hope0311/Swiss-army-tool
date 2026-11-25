@@ -7,7 +7,7 @@
   import { doneList, emptyData, repeating, timerShown, upcoming, type Data, type Reminder } from "./lib/model";
   import { changeTimer, clearDone, completeReminder, createTimer, deleteReminder, editReminder, handleAction, load, reopenReminder, restoreReminder, sync } from "./lib/store";
 
-  let data = $state<Data>(emptyData());
+  let data = $state.raw<Data>(emptyData());
   let tab = $state<"upcoming" | "repeating" | "done">("upcoming");
   let now = $state(Date.now());
   let loaded = $state(false);

@@ -5,7 +5,7 @@
   import { actionText, buildIndex, emptyData, search, type Contact, type Data } from "./lib/model";
   import { copyText, load } from "./lib/store";
 
-  let data = $state<Data>(emptyData());
+  let data = $state.raw<Data>(emptyData());
   let q = $state("");
   let sel = $state(0);
   let flash = $state("");

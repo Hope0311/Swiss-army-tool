@@ -700,4 +700,32 @@ mod tests {
         assert_eq!(c.rescans, 3, "unchanged folders are not re-read");
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    fn with(extra: &str) -> Manifest {
+        serde_json::from_str(&format!(r#"{{"id":"demo","name":"Demo","version":"0.1.0","api":1,{extra}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn the_new_permissions_and_uses_are_known_and_worded_for_a_person() {
+        assert!(check(&with(r#""permissions":["schedule","email","clipboard"]"#)).is_ok());
+        assert!(permission_text("schedule").contains("even when OfficeKit is in the background"));
+        assert_eq!(permission_text("email"), "Start an email in your email app");
+        let m = with(r#""permissions":["schedule"],"uses":["contacts/people"]"#);
+        assert_eq!(m.grants(), vec!["schedule".to_string(), "uses:contacts/people".to_string()]);
+        assert!(check(&m).is_ok());
+    }
+
+    #[test]
+    fn bad_uses_and_shares_are_refused_in_plain_english() {
+        for bad in [r#""uses":["people"]"#, r#""uses":["../x/y"]"#, r#""uses":["a/b/c"]"#, r#""uses":["Contacts/People"]"#, r#""uses":["a/b","a/b"]"#, r#""uses":["a/b","c/d","e/f","g/h","i/j","k/l","m/n","o/p","q/r"]"#] {
+            assert!(check(&with(bad)).is_err(), "{bad}");
+        }
+        let share = |fields: &str, title: &str| with(&format!(r#""contributes":{{"shares":[{{"id":"people","title":"{title}","fields":{fields}}}]}}"#));
+        assert!(check(&share(r#"["name","company","email"]"#, "names, companies and emails")).is_ok());
+        for (f, t) in [("[]", "x"), (r#"["Name"]"#, "x"), (r#"["name","name"]"#, "x"), (r#"["na me"]"#, "x"), (r#"["name"]"#, "  ")] {
+            assert!(check(&share(f, t)).is_err(), "{f} {t}");
+        }
+        let long: Vec<String> = (0..13).map(|i| format!("\"f{i}\"")).collect();
+        assert!(check(&share(&format!("[{}]", long.join(",")), "x")).is_err(), "more than 12 fields");
+    }
 }

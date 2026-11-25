@@ -368,4 +368,31 @@ mod tests {
         let core = Core::new(std::env::temp_dir().join("ok2-prefix-test"), false, vec![]);
         assert!(core.prefix_table().0.is_empty());
     }
+
+    #[test]
+    fn a_uses_entry_is_approved_like_a_permission_and_worded_with_the_providers_title() {
+        let root = std::env::temp_dir().join(format!("ok2-uses-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("modules/contacts")).unwrap();
+        std::fs::write(
+            root.join("modules/contacts/module.json"),
+            r#"{"id":"contacts","name":"Contacts","version":"0.1.0","api":1,"contributes":{"shares":[{"id":"people","title":"names, companies and emails","fields":["name","company","email"]}]}}"#,
+        )
+        .unwrap();
+        let core = Core::new(root.clone(), false, vec![root.join("modules")]);
+        core.rescan();
+        assert_eq!(core.grant_text("uses:contacts/people"), "Read names, companies and emails from Contacts");
+        assert!(core.grant_text("uses:nobody/people").contains("isn't installed"));
+        assert_eq!(core.grant_text("clipboard"), "Read and copy text on your clipboard");
+        let consumer: Manifest = serde_json::from_str(r#"{"id":"templates","name":"T","version":"0.1.0","api":1,"permissions":["clipboard"],"uses":["contacts/people"]}"#).unwrap();
+        assert!(core.needs_approval(&consumer), "nothing approved yet");
+        lock(&core.settings).approvals.insert("templates".into(), Approval { version: "0.1.0".into(), permissions: vec!["clipboard".into()] });
+        assert!(core.needs_approval(&consumer), "the permission alone isn't enough: the shared data was never approved");
+        assert!(!core.permission_ok(&consumer, "uses:contacts/people"));
+        lock(&core.settings).approvals.insert("templates".into(), Approval { version: "0.1.0".into(), permissions: consumer.grants() });
+        assert!(!core.needs_approval(&consumer));
+        assert!(core.permission_ok(&consumer, "uses:contacts/people"));
+        assert!(!core.permission_ok(&consumer, "uses:contacts/other"), "approval is for exactly that share");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

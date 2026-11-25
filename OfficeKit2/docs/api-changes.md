@@ -1,4 +1,61 @@
-# Module API changes found by building Notes (Phase 2)
+# Module API changes (Phase 2: Notes, Phase 3: Reminders, To-do, Templates, Contacts)
+
+Phase 3 additions are at the **top** (sections P1 to P7). The Phase 2 write-up follows unchanged. Everything is **backward compatible**: `api` stays `1`, and modules written for Phase 1 and 2 run as before.
+
+## Phase 3
+
+### P1. `ok.schedule` and the permission `schedule`
+
+**What was needed.** Reminders must fire on time when the Reminders module isn't open, the main window is closed to the tray, or the module was unloaded for being idle. A module page can't do that (it may not exist), so the timing has to be a **core service**. 1.0 had this in Rust; 2.0 had nothing.
+
+**Change.** `ok.schedule.set / cancel / list`, events `schedule.action` and `schedule.fired`, the core's own alert window, snooze handled by the core, missed jobs grouped, jobs stored in `data\<id>\.core\schedule.json`. Full description in `module-api.md` ("Alerts that fire on time").
+
+**Security.** Every job belongs to the **calling window's module** (from the webview label), so a module can't cancel, list or overwrite another's jobs, whatever it claims (`nosy` 9b to 9e, and the core checks afterwards that Sample's job is untouched). The alert window is drawn **by the core** with plain text only (HTML and script look like text; `nosy` 9g plus a core-side check of the alert window's DOM). It has its **own tiny capability** (`alert.json`: four commands) and can't approve or open modules. The schedule file is outside `ok.files`' reach (`nosy` 13). Alerts of a module that is off or unapproved never fire. The permission text says it plainly: “Show reminders and alerts at times it sets, even when OfficeKit is in the background”. Because of this, **`schedule` implies Windows notifications for its alerts**; a module doesn't need `notify` for that.
+
+### P2. Shared data between modules: `contributes.shares`, `uses`, `ok.share`
+
+**What was needed.** Templates (1.0) suggests names and companies from Contacts when you fill in `{name}` and `{company}`. In 2.0 those are separate, isolated modules.
+
+**Change.** A provider declares `contributes.shares: [{id, title, fields}]` and calls `ok.share.publish(id, rows)`. A consumer lists `"uses": ["module/share"]` and calls `ok.share.get("module/share")`. `uses` entries appear in the permission prompt in plain words and are approved like permissions (stored as `uses:module/share`, so approving one never approves another). `share.changed` is sent to consumers when the provider republishes.
+
+**Security.** The consumer must declare **and** have approval for the exact `module/share`; the provider can only publish what it declares; rows are cut down to the declared fields as limited text (up to 300 characters, 20,000 rows). A provider that is off or missing gives `[]`. Rust tests cover declared / undeclared / unapproved / provider missing / approval for a different share; `nosy` 10a to 10e try them from a real page, and the core reads the file on disk to confirm extra fields were dropped.
+
+### P3. `ok.clipboard.writeHtml(html, text)` (permission `clipboard`)
+
+**What was needed.** Templates in 1.0 copies **formatted and plain text** so pasting into Outlook keeps line breaks and the font. `writeText` can't do that.
+
+**Change.** Puts both on the clipboard. **Security.** The HTML is rebuilt tag by tag in Rust before it is written: `<script>`, `<style>`, `<iframe>`, `<object>`, `<embed>` and form elements are removed with their content, every `on…=` attribute is dropped, and `javascript:`, `vbscript:` and non-image `data:` addresses are dropped even when disguised (`java&#115;cript:`, tabs, newlines, entities). Up to 1 MB. Rust tests cover the disguises; `nosy` 12a/12b.
+
+### P4. `ok.os.email(address, {subject?})` (permission `email`)
+
+**What was needed.** Contacts' “start an email”, as in 1.0.
+
+**Change.** Opens a `mailto:` link in the person's email app (Windows' own handler, no shell involved). **Security.** The address must be **one plain email address**: no names, no second address (`,` or `;`), no `%`, `?`, spaces, quotes or line breaks, and no other kind of link (`javascript:`, `file:`, `https:`, `mailto:` are all refused). The subject is cut to 200 characters, line breaks removed and the whole thing percent-encoded, so it can't add headers (`Bcc:`) or a body. 20 bad addresses are tested in Rust; `nosy` 11a tries 12 from a page and the core checks the one link it built.
+
+### P5. `ok.ui.badge(count)`
+
+A number next to the module's sidebar entry (To-do shows “due today + overdue”). No permission: it only changes a number next to the module's own name. The value is clamped to 0 to 999 and the entry is chosen from the calling window. `nosy` 12c; the core checks it was recorded for Nosy only.
+
+### P6. Quick Search items can ask for a pop-up: `popup` on `ok.search.publish` items
+
+**What was needed.** “Choosing a template in Quick Search opens its fill form in the pop-up.” Until now choosing an item always opened the module's main page.
+
+**Change.** An item may carry `popup: "<one of your pop-up ids>"`. The core opens that pop-up and sends it `command {itemId}`. **Security.** The core checks the id is a real pop-up of that module, and takes it from what the module **published**, not from anything the shell passes.
+
+### P7. Smaller things
+
+- `ok.schedule.set` takes an optional `anchor` (the original time repeating jobs are counted from).
+- The SDK reserves the event names `schedule.action`, `schedule.fired` and `share.changed` (a module can't `broadcast` them).
+- A module's data folder may now contain a **`.core`** folder written only by OfficeKit (schedule, shared data). It is copied with the rest when the data folder is changed. A folder *named* `.core` inside `files\` is just an ordinary folder.
+
+### What is **not** changed in Phase 3
+
+- `api` stays `1`. No new Rust for any of the four modules: each is ordinary module code on `ok.files`, `ok.storage`, `ok.search`, `ok.schedule`, `ok.share`, `ok.clipboard`, `ok.os`, `ok.broadcast`.
+- No loosening: the single door, the label-based identity, declared-and-approved permissions, the module CSP and the file path checks are unchanged. `nosy` went from 33 to 57 checks plus 12 core-side checks, all PASS.
+
+---
+
+# Phase 2 (Notes)
 
 Notes was the first real module. Porting it showed what the API 1 of Phase 1 got wrong or left out. Each change below says **what Notes needed and why**. All of them are **backward compatible** (`api` stays `1`): the `sample` module and every module written for Phase 1 run unchanged, and nothing was loosened for convenience (see "Security" under each).
 

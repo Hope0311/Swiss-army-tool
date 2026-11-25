@@ -519,6 +519,11 @@ pub fn start(app: AppHandle) {
             stage("done", 300);
             return;
         }
+        if scenario == "p3-click" {
+            crate::autotest3::click(&app, &core);
+            stage("done", 300);
+            return;
+        }
         if scenario == "p3-seed" {
             crate::autotest3::seed(&app, &core);
             return;

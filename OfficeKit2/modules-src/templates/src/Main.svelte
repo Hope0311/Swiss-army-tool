@@ -6,7 +6,7 @@
   import { categories, emptyData, fieldsToFill, find, type Data, type Template } from "./lib/model";
   import { change, load, newTemplate, settings } from "./lib/store";
 
-  let data = $state<Data>(emptyData());
+  let data = $state.raw<Data>(emptyData());
   let query = $state("");
   let cat = $state("");
   let selId = $state<string | null>(null);

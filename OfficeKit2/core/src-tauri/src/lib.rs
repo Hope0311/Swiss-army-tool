@@ -105,6 +105,19 @@ pub fn run() {
             windows::create_main(&handle)?;
             windows::create_tray(&handle)?;
             hotkeys::apply(&handle);
+            // A shortcut another program already owns (for example Ctrl+Alt+Space) is skipped: say so, instead of failing silently.
+            if !core.autotest {
+                let problems: Vec<String> = lock(&core.hk).errors.values().cloned().collect();
+                if !problems.is_empty() {
+                    use tauri_plugin_notification::NotificationExt;
+                    let _ = handle
+                        .notification()
+                        .builder()
+                        .title("OfficeKit: a shortcut isn't working")
+                        .body(format!("{} Change it in Settings > Hotkeys.", problems.join(" ")))
+                        .show();
+                }
+            }
             host::start_background(handle.clone());
             calls::start_store_flusher(handle.clone());
             devwatch::start(handle.clone());

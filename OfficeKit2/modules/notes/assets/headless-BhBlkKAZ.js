@@ -1,0 +1,1 @@
+import{n as e}from"./actions-C6f9ocu9.js";ok.on(`command`,async t=>{try{t.commandId===`new-note`&&t.text&&t.text.trim()&&await e(t.text)&&await ok.ui.toast(`Note saved: ${t.text.trim().slice(0,60)}`)}catch(e){await ok.ui.toast(e?.message??`Couldn't save the note.`).catch(()=>{})}finally{await ok.done().catch(()=>{})}});

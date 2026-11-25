@@ -32,6 +32,8 @@
     "allow-open-data-folder",
     "allow-autostart-get",
     "allow-autostart-set",
-    "allow-log-line"
+    "allow-log-line",
+    "allow-data-dir-pick",
+    "allow-data-dir-set"
   ]
 }

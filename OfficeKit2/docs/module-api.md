@@ -11,7 +11,9 @@ Every module runs in its own isolated window: it has **no internet**, can't see 
    - In a development build the repo's `OfficeKit2/modules/` folder is also read.
 2. In OfficeKit open **Settings → Modules** and press **Reload modules**. Your module appears in the list. (The list also refreshes whenever Settings opens.)
 3. Press **Turn on**. OfficeKit shows what the module asks for; press **Allow**.
-4. Click the module in the sidebar. After editing files, close and reopen the tool (or switch it off and on) to load the changes.
+4. Click the module in the sidebar. After editing files, close and reopen the tool (or switch it off and on) to load the changes. (In a development build of OfficeKit this happens by itself: see [Development builds reload for you](#development-builds-reload-for-you).)
+
+Want Svelte and TypeScript instead of plain files? See [Build a module with Svelte](#build-a-module-with-svelte).
 
 A module with a mistake never breaks OfficeKit. It shows as **Broken** in Settings with the reason in plain English.
 
@@ -61,12 +63,26 @@ OfficeKit is strict: a field it doesn't know is an error (so typos get caught), 
 | Key | Fields | What it does |
 | --- | --- | --- |
 | `pages` | `id`, `title`, `entry` | A page in the sidebar. `entry` is an `.html` file inside the folder. The first page is the module's main page. |
-| `commands` | `id`, `title` | A Quick Search command. Running it opens the module and sends it a `command` event: `{commandId}`. |
+| `commands` | `id`, `title`, `prefix?`, `entry?` | A Quick Search command. Running it opens the module and sends it a `command` event: `{commandId}`. With a `prefix` it is also a **typed command** (see below). |
 | `hotkeys` | `id`, `title`, `default`, `popup?` | A global shortcut, like `Ctrl+Alt+S`. With `popup`, it opens that pop-up. Without, it opens the module and sends `{commandId: <hotkey id>, source: "hotkey"}`. Users can rebind it in Settings → Hotkeys. |
 | `popups` | `id`, `entry`, `width`, `height` | A small window shown by a hotkey. Width 120 to 2000, height 80 to 2000 (CSS pixels). It closes when it loses focus, on Esc, or when the page calls `ok.ui.close()`. |
 | `settings` | `key`, `label`, `type`, `default`, ... | Settings that OfficeKit draws for you on the module's Settings page. See below. |
 
 All ids (pages, commands, hotkeys, popups) use lowercase letters, digits and `-`.
+
+### Typed commands ("n buy toner")
+
+Give a command a `prefix` of 1 to 3 lowercase letters and the user can type the prefix, a space and some text in Quick Search:
+
+```json
+"commands": [{ "id": "new-note", "title": "New note", "prefix": "n", "entry": "headless.html" }]
+```
+
+Typing `n buy toner` shows **New note: buy toner** at the top of the results. Pressing Enter runs the command **without opening any window**: OfficeKit starts a hidden page (`entry`, or the module's first page if you leave it out), sends it a `command` event `{commandId, text, source: "typed"}`, and closes the page when it calls **`ok.done()`**. A hidden run that hasn't finished after **10 seconds** is closed by OfficeKit.
+
+- Prefixes must be unique. If two modules ask for the same one, the module that comes first (alphabetical by id) keeps it and the other module's prefix is ignored, with a note under its name in **Settings → Modules**. Two commands of one module can't share a prefix (that is a manifest error).
+- The hidden page is an ordinary page of your module: it loads `/_sdk/ok.js`, uses `ok.storage`, `ok.files`, `ok.broadcast` and so on. It is never shown. Keep it small (a single `.js` file) so it starts fast.
+- The same command, chosen normally from the list (no text), opens the module as usual and sends `{commandId}`.
 
 ### Settings
 
@@ -121,8 +137,9 @@ Every call returns a promise. A failure rejects with `{ code, message }` where `
 | `ok.storage.keys()` | none | List of keys. |
 | `ok.files.read(path, {as})` | none | Reads a file in the module's own folder. `as` is `"text"` (default) or `"bytes"` (a `Uint8Array`). |
 | `ok.files.write(path, data)` | none | Writes a string or `Uint8Array`. Creates folders. Atomic. |
-| `ok.files.list(path?)` | none | `[{name, isDir, size}]` |
+| `ok.files.list(path?)` | none | `[{name, isDir, size, modified}]`. `modified` is milliseconds since 1970, so `new Date(modified)` works. |
 | `ok.files.delete(path)` | none | Deletes a file or folder. |
+| `ok.files.move(from, to)` | none | Moves or renames inside the module's own folder (for example into a `.trash` folder and back). Creates the target's folders. The move is a single rename, so it is atomic. It never replaces an existing file (the error code is `exists`). Both paths go through the same checks as every other file call, so you can't move anything out of, or into, the folder. |
 | `ok.settings.get(key)` | none | The user's value for one of your settings. |
 | `ok.on(name, fn)` / `ok.off(name, fn)` | none | Listen to events (below). `ok.on` returns an "unsubscribe" function. |
 | `ok.clipboard.writeText(text)` / `readText()` | `clipboard` | Clipboard text. |
@@ -131,6 +148,8 @@ Every call returns a promise. A failure rejects with `{ code, message }` where `
 | `ok.files.readPicked(handle, {as})` | `files:pick` | Reads a file the user picked. The module never learns the real path, and a handle only works for the module that received it. |
 | `ok.files.saveAs({defaultName?, filters?}, data)` | `files:save` | Shows the save dialog, then writes `data`. Returns `{saved, name?}`. |
 | `ok.notify(title, body?)` | `notify` | A Windows notification. |
+| `ok.broadcast(name, data?)` | none | Sends an event to this module's **other** open pages and pop-ups. It can never reach another module: OfficeKit decides who "this module" is from the window the call came from. See "Talking between a module's own pages". |
+| `ok.done()` | none | A typed command that ran in a hidden page has finished; OfficeKit closes the page. Does nothing in a normal page. |
 | `ok.ui.toast(text)` | none | A short message in OfficeKit's status bar. |
 | `ok.ui.close()` | none | Closes the pop-up (when called from a pop-up page). Pop-ups also close on Esc. |
 | `ok.ready()` | none | Tell OfficeKit the page has drawn (used for timing and the watchdog). Call it once when your UI is up. |
@@ -146,12 +165,96 @@ OfficeKit sends events only to the module's own windows:
 | --- | --- | --- |
 | `command` | `{commandId}` from a Quick Search command or hotkey, or `{itemId}` for a published item | The user ran something that belongs to this module. If the page is still loading, the event waits and arrives as soon as you call `ok.on("command", ...)`. |
 | `settings.changed` | `{key, value}` | The user changed one of the module's settings. |
+| `theme.changed` | `{theme}` (`"system"`, `"light"` or `"dark"`) | The user changed the theme in Settings → General. The SDK already updates `<html data-theme>` for you; listen only if you draw something yourself (a canvas, say). |
+| *your own names* | whatever you sent | Events sent by `ok.broadcast` from another page of the same module. |
+
+#### The `command` event
+
+`{commandId}` from a Quick Search command or hotkey, `{commandId, text, source: "typed"}` from a typed command (in a hidden page, see above), or `{itemId}` when the user picks one of the items you published with `ok.search.publish`.
+
+**Opening an item works even when the module isn't open.** If the module has no page open (it was never opened, or it was closed because it sat idle), OfficeKit opens its main page first and holds the `command` event until the page has said hello. Your code just needs to call `ok.on("command", ...)`: the event arrives as soon as you do, even if you register after your own data has loaded. Load your data, then open the item. Notes does exactly this: it keeps the requested file name, finishes loading, then selects the note.
 
 OfficeKit also pings every open module window every 2 seconds. The SDK answers automatically. If a module stops answering for 5 seconds (for example an endless loop), the user is asked whether to close it or wait. The rest of OfficeKit keeps working either way.
+
+### Talking between a module's own pages
+
+A module can have a main page, a pop-up and a hidden typed-command page open at once. They are separate windows, so they don't share variables. Use `ok.storage` / `ok.files` for the data and **`ok.broadcast`** to tell the others it changed:
+
+```js
+// in the pop-up, after saving a file
+await ok.files.write("note.md", text);
+ok.broadcast("notes.changed", { files: ["note.md"] });
+
+// in the main page
+ok.on("notes.changed", ({ files }) => reload(files));
+```
+
+Rules: the name is 1 to 64 letters, digits, `.`, `-`, `_` or `:`, and can't be one OfficeKit sends itself (`command`, `settings.changed`, `theme.changed`). The data is JSON up to 256 KB. The sender doesn't get its own message. A page that isn't open simply misses it (so always keep the truth in storage or files, and treat the event as "go and look").
+
+## Make it look native: `/_sdk/ok.css`
+
+Add one line and a module looks like the rest of OfficeKit, in light and dark, with no CSS of your own:
+
+```html
+<link rel="stylesheet" href="/_sdk/ok.css" />
+<script src="/_sdk/ok.js"></script>
+```
+
+The SDK sets `data-theme` (`system`, `light` or `dark`) on `<html>` from the very first paint and keeps it in step with Settings → General (it also fires `theme.changed`). Plain elements are styled directly; the classes below add structure.
+
+| You write | You get |
+| --- | --- |
+| `<button>`, `<button class="primary">`, `<button class="danger">`, `class="ghost"`, `class="icon"`, `class="chip on"` | Secondary, primary and danger buttons; a borderless one; a square icon button; a toggle chip |
+| `<input>`, `<input type="search">`, `<textarea>`, `<select>`, `<label class="check"><input type="checkbox"> …` | Text inputs, a search box with a magnifier, text areas (`class="fill"` for a borderless editor that fills its space), drop-downs, check boxes |
+| `<div class="toolbar">…</div>` | A bar for a title and buttons |
+| `<ul class="list"><li aria-selected="true">…</li></ul>` | A list with hover and a selected row (use `aria-selected="true"` or `class="selected"`) |
+| `<div class="empty"><strong>Nothing here</strong>Say what to do next</div>` | A centred empty state |
+| `<div class="split"><aside class="side">…</aside><section class="detail">…</section></div>` | A list on the left and an editor on the right |
+| `<span class="badge">3</span>` (`primary`, `success`, `warn`, `danger`) | A small badge |
+| `.page`, `.row`, `.col`, `.grow`, `.right`, `.scroll`, `.card`, `.muted`, `.small`, `.ellipsis`, `.prose`, `<kbd>`, `<mark>`, `<code>` | Layout and text helpers (`.prose` styles rendered Markdown) |
+
+The colours, spacing and shapes are CSS variables you can use too: `--ok-bg`, `--ok-panel`, `--ok-panel-2`, `--ok-text`, `--ok-dim`, `--ok-line`, `--ok-primary`, `--ok-danger`, `--ok-success`, `--ok-warn`, `--ok-radius`, `--ok-radius-lg`, `--ok-s1` … `--ok-s5`, `--ok-font`, `--ok-mono`. The file is `core/src-tauri/sdk/ok.css` in the source.
+
+## Build a module with Svelte
+
+You don't need a build step to make a module (the plain-JS `templates/module-basic` is the smallest one). If you like Svelte 5 and TypeScript, use the starter:
+
+1. Copy `OfficeKit2/templates/module-svelte/` to `OfficeKit2/modules-src/<your-id>/`.
+2. In `public/module.json` set the `id` (and name, description…). In `package.json` set `"name"` to the id and set `"okpack": { "out": "../../modules/<your-id>" }` so the build lands in the folder OfficeKit reads.
+3. `npm install`, then `npm run build`. The result is a normal module folder: `module.json`, the `.html` pages, separate `.js` and `.css` files, the icon. **Commit the built folder** (`OfficeKit2/modules/<id>/`) next to the source, so OfficeKit always runs without a build step.
+4. In OfficeKit: Settings → Modules → Reload modules → Turn on.
+
+The starter gives you Vite + Svelte 5 + TypeScript, `src/ok.d.ts` (types for the SDK, generated from `core/sdk/ok.ts` by `npm run build:types` in `OfficeKit2/core`), the OfficeKit look through `ok.css`, and `okpack` wired into `npm run build`, `npm run check` and `npm run pack`.
+
+Things the build already takes care of: scripts are separate files (no inline `<script>`), styles are one file, assets are copied. Things to keep in mind: no `localStorage` (use `ok.storage`), no network, and a hidden or idle module is closed, so save what matters.
+
+`OfficeKit2/modules-src/notes/` is a full example (a Svelte main page, a pop-up, a hidden typed-command page, tests with Vitest).
+
+## `okpack`: check, build and pack
+
+`OfficeKit2/tools/okpack/` is a small Node tool. From a module project (the starter already has it in `package.json`) run it as `npx okpack <command>` or through the npm scripts.
+
+| Command | What it does |
+| --- | --- |
+| `okpack check <folder>` | Validates a module folder with **the same Rust validator OfficeKit uses** (it runs `officekit2-core.exe --check-module <folder>`), so the rules can never drift apart. It also flags inline `<script>` blocks, inline `onclick=`-style handlers, `javascript:` addresses and anything that loads from the internet (scripts, images, style sheets, `@import`). Plain-English problems are listed with `problem:`; things worth a look with `warning:`. Exit code 0 means fine, 1 means problems. |
+| `okpack build [dir]` | Runs the project's Vite build, then `check` on the result. |
+| `okpack pack [dir]` | Runs `check`, then writes `<id>-<version>.okmod`: a zip of the built folder (the same bytes every time for the same folder). Installing `.okmod` files and signing come in a later version; for now `pack` only produces the file. |
+
+A project's `package.json` says where the build goes: `"okpack": { "out": "dist" }`.
+
+`okpack` finds OfficeKit's program in `OfficeKit2/core/src-tauri/target/release` (or `fast`, `debug`; the newest wins). Use `--exe <path>` or the `OKPACK_EXE` environment variable to point somewhere else. You can also run the checker yourself:
+
+```
+officekit2-core.exe --check-module C:\path\to\my-tool
+```
+
+## Development builds reload for you
+
+In a **development build** of OfficeKit (never in a release build) the core watches the modules folders. When a file of a module changes, that module's open pages reload; when its `module.json` changes (or a module folder appears or disappears) OfficeKit rescans, so a new hotkey, page or permission shows up at once. Pair it with `npm run watch` in your project (`vite build --watch`) and you see each save in OfficeKit about a second later. Release builds don't watch anything.
 
 ## Good to know
 
 - **Idle unload.** A module's window is closed after it has been out of sight for the idle time (default 10 minutes; Settings → General). It comes back fresh when opened. Keep anything important in `ok.storage`.
-- **Pop-ups.** A pop-up page is a separate window from the main page. They don't share variables; share through storage and events.
+- **Pop-ups.** A pop-up page is a separate window from the main page. They don't share variables; share through storage, files and `ok.broadcast`.
 - **Updating a module.** Replace the files and bump `version`. If the new version asks for more permissions, the user is asked again.
-- **Examples.** `OfficeKit2/modules/sample` uses everything above. `OfficeKit2/modules/nosy` tries to break the rules and must always say PASS. `OfficeKit2/templates/module-basic` is the smallest working module.
+- **Examples.** `OfficeKit2/modules/sample` uses everything above. `OfficeKit2/modules/nosy` tries to break the rules and must always say PASS. `OfficeKit2/templates/module-basic` is the smallest working module, `OfficeKit2/templates/module-svelte` is the Svelte starter, `OfficeKit2/modules-src/notes` is a real tool. Every change to this API is written down with its reason in `OfficeKit2/docs/api-changes.md`.

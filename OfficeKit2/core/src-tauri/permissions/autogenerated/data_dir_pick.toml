@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-data-dir-pick"
+description = "Enables the data_dir_pick command without any pre-configured scope."
+commands.allow = ["data_dir_pick"]
+
+[[permission]]
+identifier = "deny-data-dir-pick"
+description = "Denies the data_dir_pick command without any pre-configured scope."
+commands.deny = ["data_dir_pick"]

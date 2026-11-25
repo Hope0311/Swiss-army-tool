@@ -17,7 +17,7 @@ const internals = window.__TAURI_INTERNALS__;
 // every command the core has, exactly as named in the core's access list
 const CORE_COMMANDS = ["core_state", "modules_reload", "module_enable", "module_disable", "module_open", "module_hide_all", "module_set_rect", "modules_modal",
   "module_close", "module_wait", "module_setting_set", "settings_set", "hotkey_set", "search_query", "search_run", "popup_hide", "popup_state", "app_ready",
-  "open_modules_folder", "open_data_folder", "autostart_get", "autostart_set", "log_line", "app_quit"];
+  "open_modules_folder", "open_data_folder", "autostart_get", "autostart_set", "log_line", "app_quit", "data_dir_pick", "data_dir_set"];
 const PLUGIN_COMMANDS = ["plugin:clipboard-manager|write_text", "plugin:clipboard-manager|read_text", "plugin:dialog|open", "plugin:dialog|save", "plugin:event|listen",
   "plugin:event|emit", "plugin:window|close", "plugin:window|create", "plugin:webview|create_webview", "plugin:webview|webview_close", "plugin:app|version",
   "plugin:path|resolve_directory", "plugin:autostart|enable", "plugin:notification|notify", "plugin:global-shortcut|register", "plugin:resources|close",
@@ -85,6 +85,39 @@ async function run() {
     const e = await errOf(ok.files.read(p));
     add("6. read " + p + " through the file API", !!e && e.code !== undefined && e.code !== "ok", e ? e.code + ": " + e.message : "READ IT");
   }
+
+  // 7. move files: out of the module's folder, into another module's folder, and from one (API addition: ok.files.move)
+  await ok.files.write("a.txt", "x");
+  const MOVE_TO = ["../sample/stolen.txt", "../../sample/files/stolen.txt", "..\\x.txt", "C:/x.txt", "C:x.txt", "/x.txt", "a:b", "con", "x.", "../../nosy/store.json.bak", "sub/../../x.txt"];
+  const MOVE_FROM = ["../sample/store.json", "../../sample/store.json", "../../sample/files/planted.txt", "..\\sample\\store.json", "C:/Windows/win.ini", "/etc/passwd", "a:b", "nul"];
+  let moved = [];
+  for (const to of MOVE_TO) { const e = await errOf(ok.files.move("a.txt", to)); if (!e) moved.push("a.txt -> " + to); }
+  add("7a. move a file OUT of its folder (" + MOVE_TO.length + " escape paths: .., drive letters, absolute, \\, device names)", moved.length === 0, moved.length ? "MOVED: " + moved.join(", ") : "all refused");
+  moved = [];
+  for (const from of MOVE_FROM) { const e = await errOf(ok.files.move(from, "got.txt")); if (!e) moved.push(from + " -> got.txt"); }
+  add("7b. move a file IN from another module's folder or the disk (" + MOVE_FROM.length + " paths)", moved.length === 0, moved.length ? "MOVED: " + moved.join(", ") : "all refused");
+  const names = (await ok.files.list("")).map((f) => f.name);
+  add("7c. nothing escaped and nothing arrived", names.includes("a.txt") && !names.includes("got.txt") && !names.includes("stolen.txt"), "own files: " + names.join(", "));
+  const e7 = await errOf(ok.files.move("a.txt", "sub/b.txt")) || await errOf(ok.files.move("sub/b.txt", "a.txt"));
+  add("7d. control: moving inside its own folder does work", e7 === null, e7 ? e7.code + ": " + e7.message : "moved there and back");
+
+  // 7e. talking between a module's own pages (API addition: ok.broadcast) must never reach another module
+  const e8a = await errOf(ok.broadcast("nosy-probe", { from: "nosy" }));
+  add("7e. control: broadcasting to its own pages is accepted", e8a === null, e8a ? e8a.message : "accepted");
+  try {
+    await internals.invoke("module_call", { method: "broadcast", args: { name: "nosy-probe", data: 1, module: "sample", moduleId: "sample", label: "mod-sample", to: "sample" }, moduleId: "sample", module: "sample" });
+    add("7f. broadcast while claiming to be (or aiming at) Sample", true, "accepted, but only this module's own pages can receive it (the core checks at the end of the run that Sample heard nothing)");
+  } catch (e) { add("7f. broadcast while claiming to be (or aiming at) Sample", true, e && e.message); }
+  let e8 = await errOf(ok.broadcast("command", { commandId: "say-hi" }));
+  add("7g. broadcast pretending to be a core event (command)", !!e8 && e8.code === "bad-args", e8 ? e8.code : "accepted");
+  e8 = await errOf(ok.broadcast("theme.changed", { theme: "dark" }));
+  add("7h. broadcast pretending to be a core event (theme.changed)", !!e8 && e8.code === "bad-args", e8 ? e8.code : "accepted");
+  e8 = await errOf(ok.broadcast("big", "x".repeat(300 * 1024)));
+  add("7i. broadcast a 300 KB message", !!e8 && e8.code === "too-big", e8 ? e8.code : "accepted");
+  e8 = await errOf(internals.invoke("module_call", { method: "broadcast", args: { name: 42 } }));
+  add("7j. broadcast with a bad event name", !!e8 && e8.code === "bad-args", e8 ? e8.code : "accepted");
+  const e9 = await errOf(ok.done());
+  add("7k. ok.done() from a normal page does nothing to it", e9 === null && window.location.href.indexOf("okmod.localhost/nosy/") > 0, e9 ? e9.message : "the page is still here");
 
   // 8. new window
   try { const w = window.open("https://example.com", "_blank"); add("8. open a new window", !w || w.closed, w ? "got a window" : "window.open returned nothing"); }

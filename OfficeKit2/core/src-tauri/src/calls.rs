@@ -23,12 +23,20 @@ use crate::{
 };
 
 const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_BROADCAST_BYTES: usize = 256 * 1024;
+
+/// Events OfficeKit sends itself; a module can't pretend to be one of them.
+const RESERVED_EVENTS: [&str; 3] = ["command", "settings.changed", "theme.changed"];
+
+pub fn valid_event_name(n: &str) -> bool {
+    (1..=64).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:".contains(&b)) && !RESERVED_EVENTS.contains(&n)
+}
 
 /// The permission a method needs. `Some(None)` = open to every module, `None` = no such method.
 pub fn required_permission(method: &str) -> Option<Option<&'static str>> {
     Some(match method {
         "_hello" | "_pong" | "ping" | "ready" | "storage.get" | "storage.set" | "storage.delete" | "storage.keys" | "files.read" | "files.write"
-        | "files.list" | "files.delete" | "settings.get" | "ui.toast" | "ui.close" => None,
+        | "files.list" | "files.delete" | "files.move" | "settings.get" | "ui.toast" | "ui.close" | "broadcast" | "done" => None,
         "clipboard.writeText" | "clipboard.readText" => Some("clipboard"),
         "search.publish" => Some("search"),
         "files.pick" | "files.readPicked" => Some("files:pick"),
@@ -142,8 +150,17 @@ fn run(app: &AppHandle, core: &Core, label: &str, m: &Manifest, method: &str, ar
                     settings.insert(s.key.clone(), v);
                 }
             }
-            let kind = lock(&core.host).views.get(label).map(|v| if v.kind == Kind::Popup { "popup" } else { "page" }).unwrap_or("page");
-            Ok(json!({ "id": id, "api": API_VERSION, "kind": kind, "settings": settings }))
+            let kind = lock(&core.host)
+                .views
+                .get(label)
+                .map(|v| match v.kind {
+                    Kind::Popup => "popup",
+                    Kind::Headless => "headless",
+                    Kind::Page => "page",
+                })
+                .unwrap_or("page");
+            let theme = lock(&core.settings).theme.clone();
+            Ok(json!({ "id": id, "api": API_VERSION, "kind": kind, "settings": settings, "theme": theme }))
         }
         "_pong" => {
             host::pong(app, label);
@@ -215,7 +232,18 @@ fn run(app: &AppHandle, core: &Core, label: &str, m: &Manifest, method: &str, ar
                     if ft.as_ref().is_some_and(|t| t.is_symlink()) {
                         continue;
                     }
-                    out.push(json!({ "name": e.file_name().to_string_lossy(), "isDir": md.as_ref().is_some_and(|m| m.is_dir()), "size": md.map(|m| m.len()).unwrap_or(0) }));
+                    let modified = md
+                        .as_ref()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    out.push(json!({
+                        "name": e.file_name().to_string_lossy(),
+                        "isDir": md.as_ref().is_some_and(|m| m.is_dir()),
+                        "size": md.map(|m| m.len()).unwrap_or(0),
+                        "modified": modified,
+                    }));
                 }
             }
             Ok(Value::Array(out))
@@ -228,6 +256,39 @@ fn run(app: &AppHandle, core: &Core, label: &str, m: &Manifest, method: &str, ar
                 fs::remove_file(&p)
             }
             .map_err(|_| cerr("not-found", "That file doesn't exist."))?;
+            Ok(Value::Null)
+        }
+        "files.move" => {
+            let base = store::files_dir(&core.root, id);
+            store::move_in_files(&base, str_arg(args, "from")?, str_arg(args, "to")?)?;
+            Ok(Value::Null)
+        }
+        // ---- talking between a module's own pages
+        "broadcast" => {
+            let name = str_arg(args, "name")?;
+            if !valid_event_name(name) {
+                return Err(cerr("bad-args", "An event name is 1 to 64 letters, digits, “.”, “-”, “_” or “:”, and can't be one OfficeKit uses itself."));
+            }
+            let data = args.get("data").cloned().unwrap_or(Value::Null);
+            if serde_json::to_vec(&data).map(|b| b.len()).unwrap_or(usize::MAX) > MAX_BROADCAST_BYTES {
+                return Err(cerr("too-big", "That message is too large to send between pages (the limit is 256 KB)."));
+            }
+            // the module id comes from the caller's window (never from the arguments), so this can only reach its own windows
+            host::broadcast(app, id, label, name, data);
+            Ok(Value::Null)
+        }
+        // ---- a hidden typed-command run is finished
+        "done" => {
+            if lock(&core.host).views.get(label).is_some_and(|v| v.kind == Kind::Headless) {
+                let (a, l) = (app.clone(), label.to_string());
+                // closing a webview from inside its own call: let the call return first
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    host::destroy(&a, &l);
+                    let core = a.state::<Core>();
+                    core.log(&format!("HEADLESS-DONE {l} {:.1}", core.start.elapsed().as_secs_f64() * 1000.0));
+                });
+            }
             Ok(Value::Null)
         }
         // ---- settings
@@ -378,6 +439,9 @@ mod tests {
         assert_eq!(required_permission("files.saveAs"), Some(Some("files:save")));
         assert_eq!(required_permission("notify"), Some(Some("notify")));
         assert_eq!(required_permission("storage.get"), Some(None));
+        assert_eq!(required_permission("files.move"), Some(None));
+        assert_eq!(required_permission("broadcast"), Some(None));
+        assert_eq!(required_permission("done"), Some(None));
         assert_eq!(required_permission("tauri.exit"), None);
         assert_eq!(required_permission(""), None);
     }
@@ -398,6 +462,33 @@ mod tests {
         assert!(!core.permission_ok(&m, "files:save"));
         // not declared, not approved
         assert!(!core.permission_ok(&m, "search"));
+    }
+
+    #[test]
+    fn broadcast_names_are_checked() {
+        let long = "a".repeat(65);
+        for ok in ["notes.changed", "a", "x-y_z:1"] {
+            assert!(valid_event_name(ok), "{ok}");
+        }
+        for bad in ["", "command", "settings.changed", "theme.changed", "a b", "x\"y", "<script>", long.as_str()] {
+            assert!(!valid_event_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn broadcast_reaches_the_same_modules_other_windows_only() {
+        use crate::host::{new_view, other_labels, Kind, View};
+        let mut views: HashMap<String, View> = HashMap::new();
+        views.insert("mod-notes".into(), new_view("notes", Kind::Page, "main", true));
+        views.insert("mod-notes_u_quick".into(), new_view("notes", Kind::Popup, "popup", true));
+        views.insert("mod-notes_h_3".into(), new_view("notes", Kind::Headless, "bg", false));
+        views.insert("mod-sample".into(), new_view("sample", Kind::Page, "main", true));
+        views.insert("mod-sample_u_quick".into(), new_view("sample", Kind::Popup, "popup", true));
+        let mut got = other_labels(&views, "notes", "mod-notes_u_quick");
+        got.sort();
+        assert_eq!(got, vec!["mod-notes".to_string(), "mod-notes_h_3".to_string()], "the caller and every other module are left out");
+        assert!(other_labels(&views, "sample", "mod-sample").iter().all(|l| l == "mod-sample_u_quick"));
+        assert!(other_labels(&views, "nobody", "x").is_empty());
     }
 
     #[test]

@@ -34,6 +34,17 @@ pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Make sure the main window exists (it may have been closed to the tray). Returns true when it had to be created;
+/// a freshly created window shows itself once the shell has drawn.
+pub fn ensure_main(app: &AppHandle) -> Result<bool, String> {
+    lock(&app.state::<Core>().host).show_on_ready = true;
+    if app.get_window("main").is_some() {
+        return Ok(false);
+    }
+    create_main(app).map_err(|e| format!("Couldn't open the OfficeKit window: {e}"))?;
+    Ok(true)
+}
+
 /// Show the main window, creating it if it was closed to the tray.
 pub fn show_main(app: &AppHandle) {
     let core = app.state::<Core>();

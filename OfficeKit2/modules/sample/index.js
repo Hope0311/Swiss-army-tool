@@ -55,6 +55,9 @@ ok.on("command", async (c) => {
   }
 });
 ok.on("settings.changed", (c) => log("settings changed: " + JSON.stringify(c)));
+// The self-test broadcasts "nosy-probe" from the nosy module: Sample must NOT hear it (broadcast only reaches the sender's own pages),
+// and the core sends it here once on purpose to prove this listener works.
+ok.on("nosy-probe", (p) => ok.storage.set("probe", p));
 
 publish();
 ok.ready();

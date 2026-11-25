@@ -68,14 +68,35 @@ function dispatch(name: string, payload: any) {
   }
 }
 
+// The theme: the core puts the current setting in front of this file, so the first paint is already right.
+// "system" follows Windows (ok.css does that with a media query); "light" and "dark" are explicit.
+function applyTheme(t: string) {
+  if (t === "light" || t === "dark" || t === "system") document.documentElement.dataset.theme = t;
+}
+applyTheme((window as any).__okTheme || "system");
+handlers["theme.changed"] = [(p: { theme: string }) => applyTheme(p.theme)];
+
 let kind = "page";
 const hello = call("_hello")
   .then((r) => {
     kind = r.kind;
+    applyTheme(r.theme);
     if (kind === "popup") window.addEventListener("keydown", (e) => e.key === "Escape" && call("ui.close").catch(() => {}));
     return r;
   })
   .catch(() => null);
+
+// Reading text gives a string, reading bytes gives a Uint8Array (overloads, so modules need no casts).
+function filesRead(path: string, opts?: { as?: "text" }): Promise<string>;
+function filesRead(path: string, opts: { as: "bytes" }): Promise<Bytes>;
+function filesRead(path: string, opts: { as?: "text" | "bytes" } = {}): Promise<any> {
+  return call("files.read", { path, opts }).then((r) => decodeData(r, opts.as ?? "text"));
+}
+function readPicked(handle: string, opts?: { as?: "bytes" }): Promise<Bytes>;
+function readPicked(handle: string, opts: { as: "text" }): Promise<string>;
+function readPicked(handle: string, opts: { as?: "text" | "bytes" } = {}): Promise<any> {
+  return call("files.readPicked", { handle, opts }).then((r) => decodeData(r, opts.as ?? "bytes"));
+}
 
 const ok = {
   api: 1,
@@ -104,12 +125,21 @@ const ok = {
     keys: () => call<string[]>("storage.keys"),
   },
   files: {
-    read: (path: string, opts: { as?: "text" | "bytes" } = {}) => call("files.read", { path, opts }).then((r) => decodeData(r, opts.as ?? "text")),
+    read: filesRead as {
+      (path: string, opts?: { as?: "text" }): Promise<string>;
+      (path: string, opts: { as: "bytes" }): Promise<Bytes>;
+    },
     write: (path: string, data: string | Bytes | ArrayBuffer) => call<void>("files.write", { path, data: encodeData(data) }),
-    list: (path = "") => call<{ name: string; isDir: boolean; size: number }[]>("files.list", { path }),
+    /** `modified` is milliseconds since 1970 (what `Date` takes). */
+    list: (path = "") => call<{ name: string; isDir: boolean; size: number; modified: number }[]>("files.list", { path }),
     delete: (path: string) => call<void>("files.delete", { path }),
+    /** Move or rename inside the module's own folder. It never replaces an existing file. */
+    move: (from: string, to: string) => call<void>("files.move", { from, to }),
     pick: (opts: { multiple?: boolean; filters?: FileFilter[] } = {}) => call<{ handle: string; name: string; size: number }[]>("files.pick", { opts }),
-    readPicked: (handle: string, opts: { as?: "text" | "bytes" } = {}) => call("files.readPicked", { handle, opts }).then((r) => decodeData(r, opts.as ?? "bytes")),
+    readPicked: readPicked as {
+      (handle: string, opts?: { as?: "bytes" }): Promise<Bytes>;
+      (handle: string, opts: { as: "text" }): Promise<string>;
+    },
     saveAs: (opts: { defaultName?: string; filters?: FileFilter[] }, data: string | Bytes | ArrayBuffer) =>
       call<{ saved: boolean; name?: string }>("files.saveAs", { opts, data: encodeData(data) }),
   },
@@ -124,6 +154,10 @@ const ok = {
     publish: (items: { id: string; title: string; subtitle?: string; keywords?: string[] }[]) => call<number>("search.publish", { items }),
   },
   notify: (title: string, body = "") => call<void>("notify", { title, body }),
+  /** Send an event to this module's OTHER open pages and pop-ups (never to other modules). Receive it with `ok.on(name, ...)`. */
+  broadcast: (name: string, data: unknown = null) => call<void>("broadcast", { name, data }),
+  /** A typed command that ran in a hidden page is finished. OfficeKit closes the page (it does so after 10 seconds anyway). */
+  done: () => call<void>("done"),
   ui: {
     toast: (text: string) => call<void>("ui.toast", { text }),
     close: () => call<void>("ui.close"),

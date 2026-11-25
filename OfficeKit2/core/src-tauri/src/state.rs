@@ -2,10 +2,12 @@
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
-    time::Instant,
+    time::{Instant, SystemTime},
 };
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -63,6 +65,10 @@ pub struct ModuleInfo {
     pub author: String,
     pub description: String,
     pub icon: Option<String>,
+    /// The icon file as a `data:` address the shell can draw (None when there is no usable icon).
+    pub icon_data: Option<String>,
+    /// Plain-English notes for Settings → Modules (for example a typed-command prefix that was ignored).
+    pub notices: Vec<String>,
     /// "on" | "off" | "broken"
     pub status: String,
     pub reason: Option<String>,
@@ -94,6 +100,35 @@ pub struct Core {
     pub hk: Mutex<HotkeyState>,
     /// opaque file handle -> (module id, path the user picked)
     pub picks: Mutex<HashMap<String, (String, PathBuf)>>,
+    /// icon file -> (its modified time, the data: address)
+    pub icons: Mutex<HashMap<PathBuf, (SystemTime, Option<String>)>>,
+}
+
+/// A command a user can run by typing its prefix in Quick Search ("n buy toner").
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypedCmd {
+    pub module: String,
+    pub module_name: String,
+    pub command_id: String,
+    pub title: String,
+}
+
+/// Work out who owns each typed-command prefix. Manifests are taken in order (the core passes them sorted by id), so the
+/// first module to ask keeps the prefix; a later module that asks for the same one is told in plain English.
+pub fn build_prefix_table(manifests: &[Manifest]) -> (HashMap<String, TypedCmd>, Vec<(String, String)>) {
+    let mut table: HashMap<String, TypedCmd> = HashMap::new();
+    let mut notices = vec![];
+    for m in manifests {
+        for c in &m.contributes.commands {
+            let Some(p) = &c.prefix else { continue };
+            if let Some(owner) = table.get(p) {
+                notices.push((m.id.clone(), format!("The typed-command prefix “{p}” (for “{}”) is ignored because “{}” already uses it.", c.title, owner.module_name)));
+            } else {
+                table.insert(p.clone(), TypedCmd { module: m.id.clone(), module_name: m.name.clone(), command_id: c.id.clone(), title: c.title.clone() });
+            }
+        }
+    }
+    (table, notices)
 }
 
 impl Core {
@@ -115,7 +150,48 @@ impl Core {
             host: Mutex::new(Host::default()),
             hk: Mutex::new(HotkeyState::default()),
             picks: Mutex::new(HashMap::new()),
+            icons: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Every switched-on module's manifest, sorted by id.
+    pub fn active_manifests(&self) -> Vec<Manifest> {
+        let ids: Vec<String> = lock(&self.mods).iter().map(|m| m.id.clone()).collect();
+        ids.iter().filter_map(|id| self.active_manifest(id)).collect()
+    }
+
+    pub fn prefix_table(&self) -> (HashMap<String, TypedCmd>, Vec<(String, String)>) {
+        build_prefix_table(&self.active_manifests())
+    }
+
+    /// The module's icon as a `data:` address (svg, png, jpg, webp or ico, up to 200 KB), cached by modified time.
+    pub fn icon_data(&self, dir: &Path, icon: &str) -> Option<String> {
+        let p = dir.join(icon);
+        let real = std::fs::canonicalize(&p).ok()?;
+        if !real.starts_with(std::fs::canonicalize(dir).ok()?) {
+            return None;
+        }
+        let meta = std::fs::metadata(&real).ok()?;
+        if !meta.is_file() || meta.len() > 200_000 {
+            return None;
+        }
+        let mt = meta.modified().ok()?;
+        if let Some((t, v)) = lock(&self.icons).get(&real) {
+            if *t == mt {
+                return v.clone();
+            }
+        }
+        let mime = match real.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+            "svg" => "image/svg+xml",
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "ico" => "image/x-icon",
+            _ => return None,
+        };
+        let data = std::fs::read(&real).ok().map(|b| format!("data:{mime};base64,{}", B64.encode(b)));
+        lock(&self.icons).insert(real, (mt, data.clone()));
+        data
     }
 
     pub fn log(&self, msg: &str) {
@@ -178,7 +254,14 @@ impl Core {
 
     pub fn module_infos(&self) -> Vec<ModuleInfo> {
         let mods = lock(&self.mods).clone();
-        mods.iter().map(|r| self.info_for(r)).collect()
+        let (_, notices) = self.prefix_table();
+        mods.iter()
+            .map(|r| {
+                let mut i = self.info_for(r);
+                i.notices = notices.iter().filter(|(id, _)| *id == i.id).map(|(_, t)| t.clone()).collect();
+                i
+            })
+            .collect()
     }
 
     pub fn info_for(&self, r: &ModuleRec) -> ModuleInfo {
@@ -191,6 +274,8 @@ impl Core {
                 author: String::new(),
                 description: String::new(),
                 icon: None,
+                icon_data: None,
+                notices: vec![],
                 status: "broken".into(),
                 reason: r.error.clone(),
                 needs_approval: false,
@@ -213,6 +298,8 @@ impl Core {
                     author: m.author.clone(),
                     description: m.description.clone(),
                     icon: m.icon.clone(),
+                    icon_data: m.icon.as_ref().and_then(|i| self.icon_data(&r.dir, i)),
+                    notices: vec![],
                     status: if on { "on" } else { "off" }.into(),
                     reason: None,
                     needs_approval: m.permissions.iter().any(|p| !appr.is_some_and(|a| a.permissions.contains(p))) || appr.is_none(),
@@ -226,5 +313,35 @@ impl Core {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn man(id: &str, name: &str, prefix: Option<&str>) -> Manifest {
+        let c = match prefix {
+            Some(p) => format!(r#","contributes":{{"commands":[{{"id":"q","title":"{name}: quick","prefix":"{p}"}}]}}"#),
+            None => String::new(),
+        };
+        serde_json::from_str(&format!(r#"{{"id":"{id}","name":"{name}","version":"0.1.0","api":1{c}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn the_first_module_keeps_a_prefix_and_the_later_one_is_told() {
+        let (t, notes) = build_prefix_table(&[man("a-notes", "Notes", Some("n")), man("b-other", "Other", Some("n")), man("c-third", "Third", Some("t")), man("d-none", "None", None)]);
+        assert_eq!(t["n"].module, "a-notes");
+        assert_eq!(t["t"].module, "c-third");
+        assert_eq!(t.len(), 2);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].0, "b-other");
+        assert!(notes[0].1.contains("“n”") && notes[0].1.contains("Notes"), "{}", notes[0].1);
+    }
+
+    #[test]
+    fn only_switched_on_modules_hold_prefixes() {
+        let core = Core::new(std::env::temp_dir().join("ok2-prefix-test"), false, vec![]);
+        assert!(core.prefix_table().0.is_empty());
     }
 }

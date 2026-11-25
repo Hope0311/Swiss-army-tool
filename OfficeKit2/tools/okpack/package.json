@@ -1,0 +1,10 @@
+{
+  "name": "okpack",
+  "version": "0.1.0",
+  "description": "Check, build and pack OfficeKit 2.0 modules",
+  "type": "module",
+  "bin": { "okpack": "okpack.mjs" },
+  "files": ["okpack.mjs", "zip.mjs"],
+  "scripts": { "test": "node --test" },
+  "license": "UNLICENSED"
+}

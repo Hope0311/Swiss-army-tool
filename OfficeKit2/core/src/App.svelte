@@ -4,6 +4,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { coreState, type CoreState, type Mod } from "./api";
   import Settings from "./Settings.svelte";
+  import ModIcon from "./ModIcon.svelte";
 
   let st = $state<CoreState | null>(null);
   let view = $state<"home" | "module" | "settings">("home");
@@ -159,9 +160,9 @@
                 class:off={m.status === "off"}
                 onclick={() => openModule(m, p.id)}
               >
-                <span class="dot" class:live={m.status === "on"} class:bad={m.status === "unresponsive"}></span>
-                {m.manifest.contributes.pages.length > 1 ? p.title : m.name}
-                {#if m.status === "off"}<small>off</small>{/if}
+                <ModIcon data={m.iconData} />
+                <span class="label">{m.manifest.contributes.pages.length > 1 ? p.title : m.name}</span>
+                {#if m.status === "off"}<small>off</small>{:else}<span class="dot" class:live={m.status === "on"} class:bad={m.status === "unresponsive"}></span>{/if}
               </button>
             {/each}
           {/if}
@@ -273,6 +274,16 @@
   }
   .item.off {
     color: var(--side-dim);
+  }
+  .item .label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .item.off :global(.ic) {
+    opacity: 0.5;
   }
   .item small {
     margin-left: auto;

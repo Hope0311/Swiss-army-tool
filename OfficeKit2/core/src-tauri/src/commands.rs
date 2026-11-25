@@ -4,13 +4,14 @@
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, Webview};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 
 use crate::{
     calls, host, hotkeys,
     manifest::{self, Manifest},
     search::{self, Entry, Hit},
     state::{lock, Approval, Core},
-    windows,
+    store, windows,
 };
 
 type Res<T> = Result<T, String>;
@@ -69,16 +70,14 @@ fn modules_changed(app: &AppHandle) {
     let _ = app.emit("modules-changed", ());
 }
 
-#[tauri::command]
-pub async fn modules_reload(app: AppHandle, webview: Webview) -> Res<Value> {
-    guard(&webview)?;
+/// Rescan the module folders; modules that vanished, broke or switched off lose their webviews and Quick Search items.
+pub fn reload_modules(app: &AppHandle) -> Value {
     let core = app.state::<Core>();
     let ms = core.rescan();
-    // modules that vanished, broke or switched off lose their webviews and Quick Search items
     let ids: Vec<String> = lock(&core.host).views.values().map(|v| v.module.clone()).collect();
     for id in ids {
         if core.active_manifest(&id).is_none() {
-            host::destroy_module(&app, &id);
+            host::destroy_module(app, &id);
         }
     }
     let live: Vec<String> = lock(&core.search).published.keys().cloned().collect();
@@ -87,8 +86,14 @@ pub async fn modules_reload(app: AppHandle, webview: Webview) -> Res<Value> {
             lock(&core.search).remove(&id);
         }
     }
-    modules_changed(&app);
-    Ok(json!({ "ms": ms, "count": lock(&core.mods).len() }))
+    modules_changed(app);
+    json!({ "ms": ms, "count": lock(&core.mods).len() })
+}
+
+#[tauri::command]
+pub async fn modules_reload(app: AppHandle, webview: Webview) -> Res<Value> {
+    guard(&webview)?;
+    Ok(reload_modules(&app))
 }
 
 /// Turn a module on after the user pressed Allow: remember exactly what they approved.
@@ -183,6 +188,7 @@ pub async fn module_setting_set(app: AppHandle, webview: Webview, id: String, ke
 pub async fn settings_set(app: AppHandle, webview: Webview, key: String, value: Value) -> Res<()> {
     guard(&webview)?;
     let core = app.state::<Core>();
+    let mut theme_changed: Option<String> = None;
     {
         let mut s = lock(&core.settings);
         match key.as_str() {
@@ -192,6 +198,7 @@ pub async fn settings_set(app: AppHandle, webview: Webview, key: String, value: 
                     return Err("Theme must be system, light or dark.".into());
                 }
                 s.theme = t.to_string();
+                theme_changed = Some(t.to_string());
             }
             "idleMinutes" => {
                 let n = value.as_u64().ok_or("Enter a whole number of minutes.")?;
@@ -204,6 +211,9 @@ pub async fn settings_set(app: AppHandle, webview: Webview, key: String, value: 
         }
     }
     core.save_settings()?;
+    if let Some(t) = theme_changed {
+        host::send_to_all_modules(&app, "theme.changed", json!({ "theme": t }));
+    }
     let _ = app.emit("core-settings-changed", ());
     Ok(())
 }
@@ -247,14 +257,20 @@ pub fn query(core: &Core, q: &str, limit: usize) -> Vec<Hit> {
     let local = core_entries(core);
     let names: std::collections::HashMap<String, String> = lock(&core.mods).iter().filter_map(|r| r.manifest.as_ref().map(|m| (m.id.clone(), m.name.clone()))).collect();
     let mut all: Vec<(i32, Hit)> = vec![];
+    // "n buy toner": a typed command always comes first
+    if let Some((p, text)) = search::parse_typed(q) {
+        if let Some(t) = core.prefix_table().0.get(p) {
+            all.push((100_000, Hit { kind: "typed".into(), module: Some(t.module.clone()), id: t.command_id.clone(), title: format!("{}: {text}", t.title), subtitle: t.module_name.clone(), text: Some(text.to_string()) }));
+        }
+    }
     for (s, e, m) in search::rank(local.iter().map(|(e, m)| (e, m.as_deref())), q, limit) {
-        all.push((s + 50, Hit { kind: e.kind.into(), module: m.map(String::from), id: e.id.clone(), title: e.title.clone(), subtitle: e.subtitle.clone() }));
+        all.push((s + 50, Hit { kind: e.kind.into(), module: m.map(String::from), id: e.id.clone(), title: e.title.clone(), subtitle: e.subtitle.clone(), text: None }));
     }
     let idx = lock(&core.search);
     let published = idx.published.iter().flat_map(|(m, v)| v.iter().map(move |e| (e, Some(m.as_str()))));
     for (s, e, m) in search::rank(published, q, limit) {
         let sub = if e.subtitle.is_empty() { m.and_then(|m| names.get(m).cloned()).unwrap_or_default() } else { e.subtitle.clone() };
-        all.push((s, Hit { kind: "item".into(), module: m.map(String::from), id: e.id.clone(), title: e.title.clone(), subtitle: sub }));
+        all.push((s, Hit { kind: "item".into(), module: m.map(String::from), id: e.id.clone(), title: e.title.clone(), subtitle: sub, text: None }));
     }
     all.sort_by(|a, b| b.0.cmp(&a.0));
     all.truncate(limit);
@@ -269,7 +285,7 @@ pub async fn search_query(app: AppHandle, webview: Webview, q: String) -> Res<Ve
 }
 
 #[tauri::command]
-pub async fn search_run(app: AppHandle, webview: Webview, kind: String, module: Option<String>, id: String) -> Res<()> {
+pub async fn search_run(app: AppHandle, webview: Webview, kind: String, module: Option<String>, id: String, text: Option<String>) -> Res<()> {
     guard(&webview)?;
     host::hide_popup(&app);
     std::thread::spawn(move || {
@@ -281,13 +297,14 @@ pub async fn search_run(app: AppHandle, webview: Webview, kind: String, module: 
             }
             ("core", Some(m)) => {
                 let page = id.strip_prefix("open:").map(String::from);
-                host::open_page(&app, &m, page.as_deref()).map(|label| {
+                windows::ensure_main(&app).and_then(|_| host::open_page(&app, &m, page.as_deref())).map(|label| {
                     windows::show_main(&app);
                     let _ = app.emit_to("main", "navigate", json!({ "kind": "module", "id": m, "label": label }));
                 })
             }
             ("command", Some(m)) => host::run_command(&app, &m, json!({ "commandId": id })),
             ("item", Some(m)) => host::run_command(&app, &m, json!({ "itemId": id })),
+            ("typed", Some(m)) => host::run_headless(&app, &m, &id, text.unwrap_or_default()),
             _ => Err("Unknown Quick Search item.".to_string()),
         };
         if let Err(e) = res {
@@ -313,6 +330,70 @@ pub async fn popup_state(app: AppHandle, webview: Webview) -> Res<Value> {
     let mode = lock(&core.host).popup_mode.clone();
     let theme = lock(&core.settings).theme.clone();
     Ok(json!({ "mode": mode, "autotest": core.autotest, "theme": theme }))
+}
+
+// ---------------------------------------------------------------- data folder
+
+const PORTABLE_MSG: &str = "Portable mode is on (an “OfficeKit2-data” folder sits next to the program), so the data folder can't be changed.";
+
+/// Ask which folder to use. Returns None when the person cancels.
+#[tauri::command]
+pub async fn data_dir_pick(app: AppHandle, webview: Webview) -> Res<Option<String>> {
+    guard(&webview)?;
+    if app.state::<Core>().portable {
+        return Err(PORTABLE_MSG.into());
+    }
+    let mut d = app.dialog().file();
+    if let Some(w) = app.get_window("main") {
+        d = d.set_parent(&w);
+    }
+    Ok(d.blocking_pick_folder().and_then(|f| f.into_path().ok()).map(|p| p.to_string_lossy().to_string()))
+}
+
+/// Switch the data folder: optionally copy the data across (never overwriting), remember the choice, then restart
+/// OfficeKit so every part of it starts on the new folder.
+#[tauri::command]
+pub async fn data_dir_set(app: AppHandle, webview: Webview, path: String, copy: bool) -> Res<()> {
+    guard(&webview)?;
+    set_data_dir_inner(&app, &path, copy)?;
+    app.exit(0);
+    Ok(())
+}
+
+pub fn set_data_dir_inner(app: &AppHandle, path: &str, copy: bool) -> Res<()> {
+    let core = app.state::<Core>();
+    if core.portable {
+        return Err(PORTABLE_MSG.into());
+    }
+    let new = std::path::PathBuf::from(path);
+    if !new.is_absolute() {
+        return Err("Pick a folder with the Choose button (it needs to be a full path).".into());
+    }
+    if store::nested(&core.root, &new) {
+        return Err("Pick a different folder: it can't be the current data folder or sit inside it.".into());
+    }
+    std::fs::create_dir_all(&new).map_err(|e| format!("Can't use that folder: {e}"))?;
+    flush_everything(app);
+    if copy {
+        store::copy_data(&core.root, &new).map_err(|e| format!("Couldn't copy your data: {e}"))?;
+    }
+    let loc = store::location_file().ok_or("Couldn't find a place to remember the choice.")?;
+    store::write_location(&loc, &new)?;
+    if !core.autotest {
+        relaunch_soon();
+    }
+    Ok(())
+}
+
+/// Start OfficeKit again a moment after this copy has exited (the single-instance guard needs this one gone first).
+fn relaunch_soon() {
+    use std::os::windows::process::CommandExt;
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new("cmd")
+            .raw_arg(format!("/C ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"", exe.display()))
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
 }
 
 // ---------------------------------------------------------------- app

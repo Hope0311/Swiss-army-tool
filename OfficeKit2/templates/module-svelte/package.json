@@ -1,0 +1,23 @@
+{
+  "name": "my-tool",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "okpack": {
+    "out": "dist"
+  },
+  "scripts": {
+    "build": "okpack build",
+    "watch": "vite build --watch",
+    "check": "svelte-check --tsconfig ./tsconfig.json && okpack check",
+    "pack": "okpack pack"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "okpack": "file:../../tools/okpack",
+    "svelte": "^5.57.3",
+    "svelte-check": "^4.0.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6"
+  }
+}

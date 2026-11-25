@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { accelFromEvent, type CoreState, type HotkeyRow, type Mod } from "./api";
+  import ModIcon from "./ModIcon.svelte";
 
   let { st, refresh, initialModule = null }: { st: CoreState; refresh: () => Promise<void>; initialModule?: string | null } = $props();
 
@@ -10,6 +11,10 @@
   let recording = $state<string | null>(null);
   let note = $state("");
   let reloadMs = $state<number | null>(null);
+  // changing the data folder: the folder the person picked, waiting for "Use this folder"
+  let newDir = $state<string | null>(null);
+  let copyData = $state(true);
+  let moving = $state(false);
 
   const withSettings = $derived(st.modules.filter((m) => m.status !== "broken" && (m.manifest?.contributes.settings.length ?? 0) > 0));
   const current = $derived(tab.startsWith("mod:") ? st.modules.find((m) => m.id === tab.slice(4)) : undefined);
@@ -34,6 +39,30 @@
     await say(invoke("autostart_set", { on }));
     autostart = await invoke<boolean>("autostart_get");
   };
+
+  async function chooseDir() {
+    try {
+      const p = await invoke<string | null>("data_dir_pick");
+      if (p) {
+        newDir = p;
+        copyData = true;
+        note = "";
+      }
+    } catch (e) {
+      note = String(e);
+    }
+  }
+
+  async function useDir() {
+    if (!newDir) return;
+    moving = true;
+    try {
+      await invoke("data_dir_set", { path: newDir, copy: copyData });
+    } catch (e) {
+      note = String(e);
+      moving = false;
+    }
+  }
 
   async function reload() {
     const r = await invoke<{ ms: number }>("modules_reload");
@@ -104,7 +133,21 @@
         <span>Data folder{st.portable ? " (portable mode)" : ""}</span>
         <code>{st.root}</code>
         <button class="btn" onclick={() => invoke("open_data_folder")}>Open</button>
+        <button class="btn" disabled={st.portable || moving} onclick={chooseDir} title={st.portable ? "Portable mode keeps the data next to the program" : ""}>Change…</button>
       </div>
+      {#if st.portable}<p class="dim">Portable mode is on: your data lives in the “OfficeKit2-data” folder next to the program, so it can't be moved from here.</p>{/if}
+      {#if newDir}
+        <div class="move">
+          <p>Use <code>{newDir}</code> as the data folder?</p>
+          <label class="radio"><input type="radio" name="mv" checked={copyData} onchange={() => (copyData = true)} /> Copy my notes and settings there (recommended). The old folder is left untouched.</label>
+          <label class="radio"><input type="radio" name="mv" checked={!copyData} onchange={() => (copyData = false)} /> Start there without copying anything.</label>
+          <p class="dim">OfficeKit will restart to switch over.</p>
+          <div class="bar">
+            <button class="btn primary" disabled={moving} onclick={useDir}>{moving ? "Switching…" : "Use this folder"}</button>
+            <button class="btn" disabled={moving} onclick={() => (newDir = null)}>Cancel</button>
+          </div>
+        </div>
+      {/if}
     {:else if tab === "hotkeys"}
       <h2>Hotkeys</h2>
       <p class="dim">Click “Change”, then press the keys you want. Esc cancels.</p>
@@ -128,6 +171,7 @@
       {#each st.modules as m (m.id)}
         <div class="mod" class:broken={m.status === "broken"}>
           <div class="head">
+            <ModIcon data={m.iconData} size={22} />
             <b>{m.name}</b>
             {#if m.version}<small>v{m.version}</small>{/if}
             {#if m.author}<small>by {m.author}</small>{/if}
@@ -147,6 +191,7 @@
                 {#each m.permissions as p}<li class:pending={!p.granted}>{p.text}{p.granted ? "" : " (not approved yet)"}</li>{/each}
               </ul>
             {:else}<p class="dim">No special permissions.</p>{/if}
+            {#each m.notices as n}<p class="warn">{n}</p>{/each}
             {#if m.status === "on" && m.needsApproval}
               <p class="warn">An update asks for new permissions. <button class="btn" onclick={() => enable(m)}>Approve</button></p>
             {/if}
@@ -276,6 +321,19 @@
   .full {
     flex-basis: 100%;
     margin: 0;
+  }
+  .move {
+    margin: 10px 0;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg);
+  }
+  .radio {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 4px 0;
   }
   .bar {
     display: flex;

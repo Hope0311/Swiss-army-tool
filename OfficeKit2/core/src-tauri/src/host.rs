@@ -24,7 +24,12 @@ pub const LABEL_PREFIX: &str = "mod-";
 pub enum Kind {
     Page,
     Popup,
+    /// A hidden page that runs one typed command ("n buy toner") and then calls `ok.done()`.
+    Headless,
 }
+
+/// How long a hidden run may take before the core closes it.
+pub const HEADLESS_LIMIT: Duration = Duration::from_secs(10);
 
 pub struct View {
     pub module: String,
@@ -117,7 +122,7 @@ fn build_view(app: &AppHandle, label: &str, module: &str, entry: &str, parent: &
         .map_err(|e| format!("Couldn't open the module: {e}"))
 }
 
-fn new_view(module: &str, kind: Kind, parent: &'static str, shown: bool) -> View {
+pub fn new_view(module: &str, kind: Kind, parent: &'static str, shown: bool) -> View {
     View {
         module: module.to_string(),
         kind,
@@ -327,6 +332,27 @@ pub fn send_to_label(app: &AppHandle, label: &str, name: &str, payload: Value) {
     eval_event(app, label, name, &payload);
 }
 
+/// The labels of a module's other open webviews (never another module's, never the caller itself).
+pub fn other_labels(views: &HashMap<String, View>, module: &str, from: &str) -> Vec<String> {
+    views.iter().filter(|(l, v)| v.module == module && l.as_str() != from).map(|(l, _)| l.clone()).collect()
+}
+
+/// `ok.broadcast`: deliver to the module's other webviews only.
+pub fn broadcast(app: &AppHandle, module: &str, from: &str, name: &str, payload: Value) {
+    let labels = other_labels(&lock(&app.state::<Core>().host).views, module, from);
+    for l in labels {
+        send_to_label(app, &l, name, payload.clone());
+    }
+}
+
+/// Tell every open module window about something global (for example the theme changed).
+pub fn send_to_all_modules(app: &AppHandle, name: &str, payload: Value) {
+    let labels: Vec<String> = lock(&app.state::<Core>().host).views.keys().cloned().collect();
+    for l in labels {
+        send_to_label(app, &l, name, payload.clone());
+    }
+}
+
 /// Send an event to every open webview of one module.
 pub fn send_to_module(app: &AppHandle, module: &str, name: &str, payload: Value) {
     let labels: Vec<String> = lock(&app.state::<Core>().host).views.iter().filter(|(_, v)| v.module == module).map(|(l, _)| l.clone()).collect();
@@ -378,13 +404,83 @@ pub fn wait_more(app: &AppHandle, label: &str) {
     }
 }
 
-/// Open a module page, wait for it to say hello (queued), then tell it a command ran.
+/// Open a module page (creating the main window first if it was closed), then tell the page what ran.
+/// The page may not exist yet, or may have been unloaded for being idle: the event waits until it says hello.
 pub fn run_command(app: &AppHandle, module: &str, payload: Value) -> Result<(), String> {
+    let created = crate::windows::ensure_main(app)?;
     let label = open_page(app, module, None)?;
-    crate::windows::show_main(app);
+    if !created {
+        crate::windows::show_main(app);
+    }
     let _ = app.emit_to("main", "navigate", json!({ "kind": "module", "id": module, "label": label }));
     send_to_label(app, &label, "command", payload);
     Ok(())
+}
+
+static HEADLESS_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A hidden window that only hosts hidden module pages (typed commands). It is never shown.
+fn ensure_bg_window(app: &AppHandle) -> Result<(), String> {
+    if app.get_window("bg").is_some() {
+        return Ok(());
+    }
+    tauri::window::WindowBuilder::new(app, "bg")
+        .title("OfficeKit background")
+        .inner_size(400.0, 300.0)
+        .visible(false)
+        .skip_taskbar(true)
+        .build()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't start the background page: {e}"))
+}
+
+/// Typed command ("n buy toner" + Enter): run it in a hidden page of the module, no window shown. The module calls
+/// `ok.done()` when finished; after 10 seconds the core closes it anyway.
+pub fn run_headless(app: &AppHandle, module: &str, command_id: &str, text: String) -> Result<(), String> {
+    let core = app.state::<Core>();
+    let m = core.active_manifest(module).ok_or_else(|| "That module is switched off.".to_string())?;
+    if core.needs_approval(&m) {
+        return Err(format!("“{}” needs your approval first. Open it from the sidebar.", m.name));
+    }
+    let cmd = m.contributes.commands.iter().find(|c| c.id == command_id).ok_or_else(|| "That command doesn't exist.".to_string())?;
+    let entry = cmd
+        .entry
+        .clone()
+        .or_else(|| m.contributes.pages.first().map(|p| p.entry.clone()))
+        .ok_or_else(|| "This module has no page to run the command in.".to_string())?;
+    ensure_bg_window(app)?;
+    let label = format!("{LABEL_PREFIX}{module}_h_{}", HEADLESS_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    build_view(app, &label, module, &entry, "bg", 0.0, 0.0, 400.0, 300.0)?;
+    lock(&core.host).views.insert(label.clone(), new_view(module, Kind::Headless, "bg", false));
+    core.log(&format!("HEADLESS-START {label} {:.1}", core.start.elapsed().as_secs_f64() * 1000.0));
+    send_to_label(app, &label, "command", json!({ "commandId": command_id, "text": text, "source": "typed" }));
+    Ok(())
+}
+
+/// Reload a module's open pages (development builds: its files changed).
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+pub fn reload_module_views(app: &AppHandle, module: &str) {
+    let core = app.state::<Core>();
+    let labels: Vec<String> = {
+        let mut h = lock(&core.host);
+        let now = Instant::now();
+        h.views
+            .iter_mut()
+            .filter(|(_, v)| v.module == module && v.kind != Kind::Headless)
+            .map(|(l, v)| {
+                v.loaded = false;
+                v.queue.clear();
+                v.last_pong = now;
+                v.flagged = false;
+                l.clone()
+            })
+            .collect()
+    };
+    for l in labels {
+        if let Some(wv) = app.get_webview(&l) {
+            let _ = wv.eval("location.reload()");
+        }
+    }
 }
 
 // ---------------------------------------------------------------- pop-up window
@@ -545,6 +641,13 @@ pub fn start_background(app: AppHandle) {
                         to_ping.push(label.clone());
                     }
                     let silent = now.duration_since(v.last_pong);
+                    if v.kind == Kind::Headless {
+                        // hidden runs get a hard limit instead of the "not responding" question
+                        if v.created.elapsed() > HEADLESS_LIMIT {
+                            to_destroy.push(label.clone());
+                        }
+                        continue;
+                    }
                     if silent > Duration::from_secs(5) && !v.flagged && v.wait_until.map_or(true, |w| now > w) {
                         v.flagged = true;
                         flagged.push((label.clone(), v.module.clone()));

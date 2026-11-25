@@ -6,13 +6,17 @@
 #   powershell -File scripts/measure.ps1 -Mode idle [-Popup]   # idle memory without / with the pop-up window
 #   powershell -File scripts/measure.ps1 -Mode cold            # 6 cold starts
 #   powershell -File scripts/measure.ps1 -Mode hotkey          # Quick Search + module pop-up hotkeys, 20,000 published items
+#   powershell -File scripts/measure.ps1 -Mode notes           # Notes with 1,000 generated notes: open, typing, search, pop-up, typed command, memory
+#   powershell -File scripts/measure.ps1 -Mode ui              # clicks through Settings, the prompts and the not-responding dialog, with screenshots in test-run/ui-*.png
+#   powershell -File scripts/measure.ps1 -Mode datadir         # moves the data folder (Settings -> General -> Change), restarts, checks the data followed
+#   powershell -File scripts/measure.ps1 -Mode notes-typed     # a typed command ("n buy toner") as the very first thing after a fresh start
 #
 # Pass -Exe to test another build. By default the "fast" profile build is used; build with
 #   cargo build --profile fast --features tauri/custom-protocol     (quick)   or   npm run tauri build -- --no-bundle   (release)
 # Memory = private working set (Task Manager "Details" default), summed over the app + every msedgewebview2.exe under it.
 param(
-  [ValidateSet("show","nosy", "auto", "idle", "cold", "hotkey")][string]$Mode = "nosy",
-  [switch]$Dummies, [switch]$Popup, [string]$Exe = "", [int]$IdleSecs = 8
+  [ValidateSet("show","nosy", "auto", "idle", "cold", "hotkey", "notes", "notes-typed", "ui", "datadir")][string]$Mode = "nosy",
+  [switch]$Dummies, [switch]$Popup, [string]$Exe = "", [int]$IdleSecs = 8, [int]$NoteCount = 1000, [string[]]$Extra = @()
 )
 $ErrorActionPreference = "Stop"
 $core = Split-Path -Parent $PSScriptRoot
@@ -39,7 +43,7 @@ Start-Sleep -Milliseconds 800
 if (Test-Path $run) { Remove-Item $run -Recurse -Force }
 New-Item -ItemType Directory "$run\OfficeKit2-data\modules" | Out-Null
 Copy-Item $Exe $run
-foreach ($m in "sample", "nosy", "freeze") { Copy-Item "$repoMods\$m" "$run\OfficeKit2-data\modules\$m" -Recurse }
+foreach ($m in "sample", "nosy", "freeze", "notes") { Copy-Item "$repoMods\$m" "$run\OfficeKit2-data\modules\$m" -Recurse }
 if ($Dummies) {
   1..21 | ForEach-Object {
     $n = "dummy-{0:d2}" -f $_; $d = "$run\OfficeKit2-data\modules\$n"; New-Item -ItemType Directory $d | Out-Null
@@ -47,11 +51,35 @@ if ($Dummies) {
     '<!doctype html><title>d</title>' | Set-Content "$d\index.html" -Encoding ASCII
   }
 }
+$extraApprovals = ""; $extraEnabled = ""
+foreach ($x in $Extra) {   # extra module folders to try (approved, no permissions), for example a module made from the starter
+  $id = Split-Path $x -Leaf; Copy-Item $x "$run\OfficeKit2-data\modules\$id" -Recurse
+  $extraApprovals += ',"' + $id + '":{"version":"0.1.0","permissions":[]}'; $extraEnabled += ',"' + $id + '":true'
+}
 $allPerms = '["clipboard","search","files:pick","files:save","notify"]'
-$coreJson = '{"approvals":{"sample":{"version":"0.1.0","permissions":' + $allPerms + '},"freeze":{"version":"0.1.0","permissions":[]},"nosy":{"version":"0.1.0","permissions":["clipboard"]}},"enabled":{"sample":true,"freeze":true,"nosy":true},"idleMinutes":10}'
+$coreJson = '{"approvals":{"sample":{"version":"0.1.0","permissions":' + $allPerms + '},"freeze":{"version":"0.1.0","permissions":[]},"nosy":{"version":"0.1.0","permissions":["clipboard"]},"notes":{"version":"0.1.0","permissions":["search"]}' + $extraApprovals + '},"enabled":{"sample":true,"freeze":true,"nosy":true,"notes":true' + $extraEnabled + '},"idleMinutes":10}'
 $coreJson | Set-Content "$run\OfficeKit2-data\core.json" -Encoding ASCII
 $exe = "$run\officekit2-core.exe"
 $log = "$run\OfficeKit2-data\core-log.txt"
+
+# Generated notes (for the measurements only; they live inside test-run and are deleted afterwards)
+function New-Notes($dir, $n) {
+  New-Item -ItemType Directory $dir -Force | Out-Null
+  $words = "report budget meeting toner invoice customer project plan review draft agenda minutes call email supplier order delivery price quote contract schedule deadline team update status risk cost payment office printer paper".Split(" ")
+  $rnd = New-Object Random 42
+  $now = Get-Date
+  $utf8 = New-Object Text.UTF8Encoding $false
+  for ($i = 0; $i -lt $n; $i++) {
+    $when = $now.AddMinutes(-$rnd.Next(1, 60 * 24 * 400))
+    $title = (1..($rnd.Next(2, 5)) | ForEach-Object { $words[$rnd.Next($words.Count)] }) -join " "
+    $lines = @("# " + $title, "")
+    foreach ($l in 1..($rnd.Next(3, 20))) { $lines += ((1..($rnd.Next(6, 14)) | ForEach-Object { $words[$rnd.Next($words.Count)] }) -join " ") + "." }
+    $name = ("{0:yyyy-MM-dd_HHmmss} {1}.md" -f $when, $title)
+    if (Test-Path "$dir\$name") { $name = ("{0:yyyy-MM-dd_HHmmss} {1} ({2}).md" -f $when, $title, $i) }
+    [IO.File]::WriteAllText("$dir\$name", ($lines -join "`n") + "`n", $utf8)
+    (Get-Item "$dir\$name").LastWriteTime = $when
+  }
+}
 
 function Start-App { $sw = [Diagnostics.Stopwatch]::StartNew(); $p = Start-Process $exe -PassThru; return @($p, $sw) }
 function Stop-App($p) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800 }
@@ -156,10 +184,11 @@ if ($Mode -eq "hotkey") {
   Stop-App $p
 }
 
-if ($Mode -eq "auto") {
-  $env:OK_AUTOTEST = "full"; $env:OK_NOPOPUP = "1"; $env:OK_IDLE_SECS = "$IdleSecs"
+function Run-Staged($scenario, $filter, [switch]$withPopup) {
+  $env:OK_AUTOTEST = $scenario; $env:OK_IDLE_SECS = "$IdleSecs"
+  if (-not $withPopup) { $env:OK_NOPOPUP = "1" } else { Remove-Item Env:OK_NOPOPUP -ErrorAction SilentlyContinue }
   $p, $sw = Start-App
-  $done = @{}; $deadline = (Get-Date).AddSeconds(240); $mem = @{}
+  $done = @{}; $deadline = (Get-Date).AddSeconds(300); $mem = @{}
   while ((Get-Date) -lt $deadline) {
     if (Test-Path $log) {
       foreach ($l in Get-Content $log -ErrorAction SilentlyContinue) {
@@ -168,17 +197,89 @@ if ($Mode -eq "auto") {
           if ($stage -ne "done") {
             Start-Sleep -Milliseconds 1200
             $m = Mem $p.Id; $mem[$stage] = $m
-            Write-Output ("MEM @{0,-14} private {1,6} MB | {2} processes ({3} WebView2) | app responding={4}" -f $stage, $m.PrivateMB, $m.Procs, $m.WebView2, $p.Responding)
+            Write-Host ("MEM @{0,-14} private {1,6} MB | {2} processes ({3} WebView2) | app responding={4}" -f $stage, $m.PrivateMB, $m.Procs, $m.WebView2, $p.Responding)
           }
         }
       }
       if ($done["done"]) { break }
     }
-    if ($p.HasExited) { Write-Output "!! the app exited early (exit code $($p.ExitCode))"; break }
+    if ($p.HasExited) { Write-Host "!! the app exited early (exit code $($p.ExitCode))"; break }
     Start-Sleep -Milliseconds 300
   }
-  Write-Output "---- core log ----"
-  Get-Content $log
+  Write-Host "---- core log ----"
+  if ($filter) { Get-Content $log | Where-Object { $_ -match $filter } | Out-Host } else { Get-Content $log | Out-Host }
   if (-not $p.HasExited) { Stop-App $p }
+  return $mem
 }
+
+if ($Mode -eq "auto") {
+  $null = Run-Staged "full" $null
+}
+
+if ($Mode -eq "notes") {
+  New-Notes "$run\OfficeKit2-data\data\notes\files" $NoteCount
+  Write-Output ("generated {0} notes in {1}" -f $NoteCount, "$run\OfficeKit2-data\data\notes\files")
+  $mem = Run-Staged "notes" "NOTES|ITEM-OPEN|STAGE|READY|WEBVIEWS|HEADLESS|DENIED|failed|ERROR" -withPopup
+  if ($mem["idle"] -and $mem["notes-open"]) { Write-Output ("Extra memory with Notes open: {0:N1} MB (idle {1} MB -> notes open {2} MB)" -f ($mem["notes-open"].PrivateMB - $mem["idle"].PrivateMB), $mem["idle"].PrivateMB, $mem["notes-open"].PrivateMB) }
+  # remove everything that was generated (the whole test-run folder is rebuilt at the next run anyway)
+  Start-Sleep -Milliseconds 800
+  Remove-Item "$run\OfficeKit2-data\data\notes" -Recurse -Force -ErrorAction SilentlyContinue
+  Write-Output ("removed the generated notes: {0}" -f $(if (Test-Path "$run\OfficeKit2-data\data\notes") { "FAILED" } else { "done" }))
+}
+
+if ($Mode -eq "ui") {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  $env:OK_AUTOTEST = "ui"; Remove-Item Env:OK_NOPOPUP -ErrorAction SilentlyContinue
+  $p, $sw = Start-App
+  $shots = @{}; $deadline = (Get-Date).AddSeconds(300)
+  while ((Get-Date) -lt $deadline) {
+    $lines = if (Test-Path $log) { Get-Content $log -ErrorAction SilentlyContinue } else { @() }
+    foreach ($l in $lines) {
+      if ($l -match "SHOT (\S+)" -and -not $shots[$Matches[1]]) {
+        $n = $Matches[1]; $shots[$n] = 1; Start-Sleep -Milliseconds 600
+        $b = [Windows.Forms.SystemInformation]::VirtualScreen
+        $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+        [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+        $bmp.Save("$run\ui-$n.png"); $bmp.Dispose()
+      }
+    }
+    if ($lines -match "UI-DONE") { break }
+    if ($p.HasExited) { Write-Output "!! the app exited early (exit code $($p.ExitCode))"; break }
+    Start-Sleep -Milliseconds 250
+  }
+  $res = Get-Content $log | Where-Object { $_ -match "\] UI " -or $_ -match "UI-INFO" }
+  $res | ForEach-Object { $_.Trim() }
+  $fails = @($res | Where-Object { $_ -match "UI FAIL" }).Count; $passes = @($res | Where-Object { $_ -match "UI PASS" }).Count
+  Stop-App $p
+  Write-Output ("ui: {0} checks passed, {1} failed. Screenshots: {2}\ui-*.png" -f $passes, $fails, $run)
+  if ($fails -gt 0 -or $passes -eq 0) { exit 1 }
+}
+
+if ($Mode -eq "datadir") {
+  # A normal (not portable) install with a made-up home folder, so nothing real is touched.
+  Remove-Item "$run\OfficeKit2-data" -Recurse -Force
+  $fakeHome = "$run\home"; $fakeApp = "$run\appdata"; $target = "$run\moved\OfficeKit2data"
+  New-Item -ItemType Directory "$fakeHome\Documents\OfficeKit2\data\notes\files", $fakeApp | Out-Null
+  "seed note" | Set-Content "$fakeHome\Documents\OfficeKit2\data\notes\files\seed.md"
+  $env:USERPROFILE = $fakeHome; $env:APPDATA = $fakeApp; $env:OK_NOPOPUP = "1"
+  $env:OK_AUTOTEST = "datadir"; $env:OK_DATADIR_TARGET = $target
+  $p, $sw = Start-App; $null = $p.WaitForExit(40000)
+  $loc = "$fakeApp\OfficeKit2\location.json"
+  $a = Test-Path $loc; $b = Test-Path "$target\data\notes\files\seed.md"; $c = Test-Path "$fakeHome\Documents\OfficeKit2\data\notes\files\seed.md"
+  Write-Output ("pointer file written: {0} | data copied to the new folder: {1} | old copy left alone: {2}" -f $a, $b, $c)
+  $env:OK_AUTOTEST = "idle"
+  $p, $sw = Start-App; Start-Sleep -Seconds 6
+  $rootLine = Select-String -Path "$target\core-log.txt" -Pattern "ROOT" -ErrorAction SilentlyContinue | Select-Object -Last 1
+  Stop-App $p
+  Write-Output ("after restart: " + $rootLine.Line.Trim())
+  $good = $a -and $b -and $c -and $rootLine -and ($rootLine.Line -like "*moved*OfficeKit2data*")
+  Write-Output ("datadir: " + $(if ($good) { "PASS" } else { "FAIL" }))
+  if (-not $good) { exit 1 }
+}
+
+if ($Mode -eq "notes-typed") {
+  $null = Run-Staged "notes-typed" "NOTES|HEADLESS|failed|ERROR" -withPopup
+  Remove-Item "$run\OfficeKit2-data\data\notes" -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Output ("exe size: {0:N2} MB ({1})" -f ((Get-Item $exe).Length / 1MB), (Split-Path $Exe -Parent | Split-Path -Leaf))

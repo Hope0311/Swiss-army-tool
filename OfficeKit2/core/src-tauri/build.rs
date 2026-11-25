@@ -28,6 +28,8 @@ fn main() {
         "autostart_get",
         "autostart_set",
         "log_line",
+        "data_dir_pick",
+        "data_dir_set",
     ];
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(commands)),

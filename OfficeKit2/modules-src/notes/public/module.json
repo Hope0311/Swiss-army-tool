@@ -1,0 +1,69 @@
+{
+  "id": "notes",
+  "name": "Notes",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "Ivan",
+  "description": "Quick notes in plain Markdown files. Ctrl+Alt+N from anywhere, or type “n …” in Quick Search.",
+  "icon": "icon.svg",
+  "permissions": [
+    "search"
+  ],
+  "contributes": {
+    "pages": [
+      {
+        "id": "main",
+        "title": "Notes",
+        "entry": "index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "new-note",
+        "title": "New note",
+        "prefix": "n",
+        "entry": "headless.html"
+      },
+      {
+        "id": "daily-log",
+        "title": "Open daily log"
+      }
+    ],
+    "hotkeys": [
+      {
+        "id": "quick",
+        "title": "Quick note",
+        "default": "Ctrl+Alt+N",
+        "popup": "quick"
+      }
+    ],
+    "popups": [
+      {
+        "id": "quick",
+        "entry": "quick.html",
+        "width": 520,
+        "height": 220
+      }
+    ],
+    "settings": [
+      {
+        "key": "autosaveMs",
+        "label": "Auto-save delay (ms)",
+        "type": "number",
+        "min": 100,
+        "max": 5000,
+        "default": 600
+      },
+      {
+        "key": "quickTarget",
+        "label": "Quick note saves to",
+        "type": "choice",
+        "options": [
+          "New note",
+          "Today's daily log"
+        ],
+        "default": "New note"
+      }
+    ]
+  }
+}

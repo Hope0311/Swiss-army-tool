@@ -22,7 +22,7 @@
 
   function choose(h: Hit | undefined) {
     if (!h) return;
-    invoke("search_run", { kind: h.kind, module: h.module, id: h.id });
+    invoke("search_run", { kind: h.kind, module: h.module, id: h.id, text: h.text ?? null });
   }
 
   function key(e: KeyboardEvent) {

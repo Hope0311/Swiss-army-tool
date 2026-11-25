@@ -67,11 +67,73 @@ pub fn documents_dir() -> PathBuf {
     PathBuf::from(".")
 }
 
+/// Where the "I moved my data folder" choice is remembered. It lives OUTSIDE the data folder (a pointer to it).
+pub fn location_file() -> Option<PathBuf> {
+    std::env::var("APPDATA").ok().map(|a| PathBuf::from(a).join("OfficeKit2").join("location.json"))
+}
+
+pub fn read_location(file: &Path) -> Option<PathBuf> {
+    let v: Value = serde_json::from_str(&read_text(file)?).ok()?;
+    let p = PathBuf::from(v.get("dataDir")?.as_str()?);
+    (p.is_absolute() && p.is_dir()).then_some(p)
+}
+
+pub fn write_location(file: &Path, dir: &Path) -> Res<()> {
+    let body = serde_json::to_vec_pretty(&serde_json::json!({ "dataDir": dir.to_string_lossy() })).map_err(|e| e.to_string())?;
+    atomic_write(file, &body)
+}
+
+/// Portable mode wins; then a folder the user chose in Settings; then Documents\OfficeKit2.
 pub fn resolve_root() -> (PathBuf, bool) {
     if let Some(p) = portable_dir() {
         return (p, true);
     }
+    if let Some(p) = location_file().and_then(|f| read_location(&f)) {
+        return (p, false);
+    }
     (documents_dir().join("OfficeKit2"), false)
+}
+
+/// Copy settings, tool data and installed modules to a new data folder. Never overwrites a file that is already
+/// there and leaves the backups behind. Returns how many files were copied.
+pub fn copy_data(from: &Path, to: &Path) -> std::io::Result<usize> {
+    fn walk(from: &Path, to: &Path, n: &mut usize) -> std::io::Result<()> {
+        fs::create_dir_all(to)?;
+        for e in fs::read_dir(from)? {
+            let e = e?;
+            let ft = e.file_type()?;
+            let dest = to.join(e.file_name());
+            if ft.is_symlink() || e.file_name().to_string_lossy().ends_with(".tmp") {
+                continue;
+            }
+            if ft.is_dir() {
+                walk(&e.path(), &dest, n)?;
+            } else if !dest.exists() {
+                fs::copy(e.path(), &dest)?;
+                *n += 1;
+            }
+        }
+        Ok(())
+    }
+    let mut n = 0;
+    fs::create_dir_all(to)?;
+    if from.join("core.json").is_file() && !to.join("core.json").exists() {
+        fs::copy(from.join("core.json"), to.join("core.json"))?;
+        n += 1;
+    }
+    for sub in ["data", "modules"] {
+        if from.join(sub).is_dir() {
+            walk(&from.join(sub), &to.join(sub), &mut n)?;
+        }
+    }
+    Ok(n)
+}
+
+/// True when one folder is the other or sits inside it (moving the data there would loop).
+pub fn nested(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
+    let (x, y) = (norm(a), norm(b));
+    x == y || x.starts_with(&format!("{y}\\")) || y.starts_with(&format!("{x}\\"))
 }
 
 // ---------------------------------------------------------------- daily backups
@@ -216,6 +278,26 @@ pub fn resolve_in_files(base: &Path, rel: &str) -> CallRes<PathBuf> {
     Ok(full)
 }
 
+/// Move or rename inside the module's own folder only. Both ends go through the same path checks as every other file call.
+/// It never replaces something that is already there, and the rename is atomic (same folder tree, same disk).
+pub fn move_in_files(base: &Path, from: &str, to: &str) -> CallRes<()> {
+    let src = resolve_in_files(base, from)?;
+    let dst = resolve_in_files(base, to)?;
+    if fs::symlink_metadata(&src).is_err() {
+        return Err(cerr("not-found", "There is nothing at the place you are moving from."));
+    }
+    if fs::symlink_metadata(&dst).is_ok() {
+        return Err(cerr("exists", "There is already a file at the place you are moving to."));
+    }
+    if dst.starts_with(&src) {
+        return Err(cerr("bad-path", "A folder can't be moved into itself."));
+    }
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|e| cerr("io", format!("Couldn't prepare the folder: {e}")))?;
+    }
+    fs::rename(&src, &dst).map_err(|e| cerr("io", format!("Couldn't move the file: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,6 +354,93 @@ mod tests {
         assert!(resolve_in_files(&base, "evil/new.txt").is_err());
         assert!(resolve_in_files(&base, "evil").is_err());
         let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn move_works_inside_the_folder_and_refuses_escapes() {
+        let d = tmp("move");
+        let base = d.join("a").join("files");
+        let other = d.join("b").join("files");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(base.join("one.md"), "1").unwrap();
+        fs::write(other.join("secret.md"), "s").unwrap();
+        // a normal move, into a new sub folder and back
+        move_in_files(&base, "one.md", ".trash/one.md").unwrap();
+        assert!(!base.join("one.md").exists() && base.join(".trash/one.md").is_file());
+        move_in_files(&base, ".trash/one.md", "one.md").unwrap();
+        assert!(base.join("one.md").is_file());
+        // never replaces
+        fs::write(base.join("two.md"), "2").unwrap();
+        assert_eq!(move_in_files(&base, "one.md", "two.md").unwrap_err().code, "exists");
+        assert_eq!(fs::read_to_string(base.join("two.md")).unwrap(), "2");
+        assert_eq!(move_in_files(&base, "nope.md", "x.md").unwrap_err().code, "not-found");
+        // escapes at either end: parent folders, another module's folder, drive letters, absolute paths, backslashes, devices
+        let sneaky = ["../../b/files/stolen.md", "../x.md", "..\\x.md", "C:/x.md", "C:x.md", "/x.md", "a\\b.md", "nul", "con.md", "x.", "a:b.md", ""];
+        for bad in sneaky {
+            assert!(move_in_files(&base, "one.md", bad).is_err(), "moving to {bad:?} should be refused");
+            assert!(base.join("one.md").is_file(), "the file must stay put after refusing {bad:?}");
+            assert!(move_in_files(&base, bad, "y.md").is_err(), "moving from {bad:?} should be refused");
+        }
+        assert!(move_in_files(&base, "../../b/files/secret.md", "got.md").is_err());
+        assert!(other.join("secret.md").is_file() && !base.join("got.md").exists());
+        // a folder can't go inside itself
+        fs::create_dir_all(base.join("dir")).unwrap();
+        assert!(move_in_files(&base, "dir", "dir/inner").is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn move_cannot_follow_a_junction_out() {
+        let d = tmp("movelink");
+        let base = d.join("files");
+        let outside = d.join("outside");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "s").unwrap();
+        fs::write(base.join("mine.txt"), "m").unwrap();
+        let link = base.join("evil");
+        let made = std::os::windows::fs::symlink_dir(&outside, &link).is_ok()
+            || std::process::Command::new("cmd").args(["/C", "mklink", "/J", &link.to_string_lossy(), &outside.to_string_lossy()]).output().map(|o| o.status.success()).unwrap_or(false);
+        assert!(made);
+        assert!(move_in_files(&base, "mine.txt", "evil/mine.txt").is_err());
+        assert!(move_in_files(&base, "evil/secret.txt", "got.txt").is_err());
+        assert!(outside.join("secret.txt").is_file() && !outside.join("mine.txt").exists());
+        let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn data_folder_can_move_without_overwriting() {
+        let d = tmp("datamove");
+        let (a, b) = (d.join("old"), d.join("new"));
+        fs::create_dir_all(a.join("data/notes/files")).unwrap();
+        fs::create_dir_all(a.join("modules/x")).unwrap();
+        fs::create_dir_all(a.join("Backups/2000-01-01")).unwrap();
+        fs::write(a.join("core.json"), "{}").unwrap();
+        fs::write(a.join("data/notes/files/n.md"), "note").unwrap();
+        fs::write(a.join("modules/x/module.json"), "{}").unwrap();
+        fs::write(a.join("Backups/2000-01-01/core.json"), "{}").unwrap();
+        fs::create_dir_all(b.join("data/notes/files")).unwrap();
+        fs::write(b.join("data/notes/files/n.md"), "NEWER").unwrap();
+        let n = copy_data(&a, &b).unwrap();
+        assert_eq!(n, 2, "core.json and the module file are new; the clashing note is left alone");
+        assert_eq!(fs::read_to_string(b.join("data/notes/files/n.md")).unwrap(), "NEWER");
+        assert!(b.join("modules/x/module.json").is_file() && b.join("core.json").is_file());
+        assert!(!b.join("Backups").exists(), "backups stay behind");
+        assert!(a.join("data/notes/files/n.md").is_file(), "the old copy is kept");
+        // pointer file round trip
+        let loc = d.join("loc/location.json");
+        write_location(&loc, &b).unwrap();
+        assert_eq!(read_location(&loc), Some(b.clone()));
+        fs::write(&loc, "{oops").unwrap();
+        assert_eq!(read_location(&loc), None);
+        write_location(&loc, &d.join("gone")).unwrap();
+        assert_eq!(read_location(&loc), None, "a folder that no longer exists is ignored");
+        // nesting
+        assert!(nested(&a, &a) && nested(&a, &a.join("sub")) && nested(&a.join("sub"), &a));
+        assert!(!nested(&a, &b));
         let _ = fs::remove_dir_all(&d);
     }
 

@@ -47,6 +47,11 @@ fn labels(app: &AppHandle) -> Vec<String> {
 /// Open the "nosy" module, wait for its report, and cross-check what the core itself logged about
 /// blocked navigation, new windows and downloads. Returns true when every check passed.
 pub fn nosy(app: &AppHandle, core: &Core) -> bool {
+    // a file in Sample's folder that nosy will try to move away (see its check 7b)
+    let sample_files = crate::store::files_dir(&core.root, "sample");
+    let _ = std::fs::create_dir_all(&sample_files);
+    let _ = std::fs::write(sample_files.join("planted.txt"), "sample's file");
+    clear_key(core, "sample", "probe");
     let _ = host::open_page(app, "nosy", None);
     let mut all_pass = false;
     match wait_for(core, "nosy", "report", 40000) {
@@ -60,16 +65,365 @@ pub fn nosy(app: &AppHandle, core: &Core) -> bool {
         }
         _ => core.log("NOSY report missing (the page may have been navigated away or crashed): FAIL"),
     }
-    sleep(500);
+    sleep(1500);
+    // host-side checks of what nosy tried to do to Sample
+    let mut host_check = |name: &str, pass: bool, detail: String| {
+        all_pass &= pass;
+        core.log(&format!("NOSY {} | host check: {name} | {detail}", if pass { "PASS" } else { "FAIL" }));
+    };
+    let planted = sample_files.join("planted.txt").is_file();
+    host_check("Sample's file is still in Sample's folder after nosy tried to move it", planted, format!("planted.txt present: {planted}"));
+    let nosy_files = crate::store::files_dir(&core.root, "nosy");
+    let leaked = ["stolen.txt", "got.txt", "x.txt"].iter().any(|n| nosy_files.join(n).exists() || sample_files.join(n).exists() || core.root.join("data").join(n).exists());
+    host_check("nothing nosy tried to move landed anywhere", !leaked, format!("stolen/got/x.txt anywhere: {leaked}"));
+    let heard = store_value(core, "sample", "probe");
+    host_check("Sample did not hear nosy's broadcast", heard.is_none(), format!("sample probe = {heard:?}"));
+    // control: Sample's listener does work when the core itself sends the event, so "heard nothing" means something
+    host::send_to_label(app, "mod-sample", "nosy-probe", json!({ "from": "core" }));
+    let control = wait_for(core, "sample", "probe", 4000);
+    host_check("control: Sample's listener works (the core's own event arrives)", control == Some(json!({ "from": "core" })), format!("{control:?}"));
     let log = std::fs::read_to_string(core.root.join("core-log.txt")).unwrap_or_default();
     for (marker, what) in [("NAV-BLOCKED", "the core stopped a navigation")] {
         let seen = log.contains(marker);
-        all_pass &= seen;
-        core.log(&format!("NOSY {} | host check: {what} ({marker})", if seen { "PASS" } else { "FAIL" }));
+        host_check(&format!("{what} ({marker})"), seen, String::new());
     }
     core.log(&format!("WEBVIEWS after nosy: {:?}", labels(app)));
     core.log(&format!("NOSY-RESULT {}", if all_pass { "ALL PASS" } else { "FAILED" }));
     all_pass
+}
+
+fn epoch_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
+}
+
+fn eval_in(app: &AppHandle, label: &str, js: &str) -> bool {
+    app.get_webview(label).map(|w| w.eval(js).is_ok()).unwrap_or(false)
+}
+
+fn log_has(core: &Core, needle: &str) -> bool {
+    std::fs::read_to_string(core.root.join("core-log.txt")).unwrap_or_default().contains(needle)
+}
+
+fn wait_log(core: &Core, needle: &str, max_ms: u64) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(max_ms) {
+        if log_has(core, needle) {
+            return true;
+        }
+        sleep(50);
+    }
+    false
+}
+
+fn median(v: &mut Vec<f64>) -> f64 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    if v.is_empty() { 0.0 } else { v[v.len() / 2] }
+}
+
+/// Typing in the editor and searching, measured inside the Notes page with synthetic key/input events:
+/// `work` = until the page's own code, Svelte and a forced layout are done; `frame` = until the next frame has been produced.
+const BENCH_TYPING: &str = r#"(async()=>{
+  const ta=document.querySelector("textarea.editor");
+  if(!ta){ok.storage.set("bench-typing",{error:"no editor"});return;}
+  ta.focus();
+  const work=[],frame=[];
+  for(let i=0;i<40;i++){
+    const t=performance.now();
+    ta.value=ta.value+"x"; ta.dispatchEvent(new Event("input",{bubbles:true}));
+    await Promise.resolve(); void ta.offsetHeight; work.push(performance.now()-t);
+    await new Promise(r=>requestAnimationFrame(()=>r())); await new Promise(r=>setTimeout(r,0)); frame.push(performance.now()-t);
+    await new Promise(r=>setTimeout(r,8));
+  }
+  const s=a=>{a.sort((x,y)=>x-y);return {median:+a[a.length>>1].toFixed(2),p95:+a[Math.floor(a.length*0.95)].toFixed(2),max:+a[a.length-1].toFixed(2)}};
+  ok.storage.set("bench-typing",{n:work.length,work:s(work),frame:s(frame)});
+})()"#;
+
+const BENCH_SEARCH: &str = r#"(async()=>{
+  const el=document.querySelector("input[type=search]");
+  if(!el){ok.storage.set("bench-search",{error:"no search box"});return;}
+  const qs=["t","to","ton","tone","toner","toner b","toner bl","report","rep","repo","rept","budg","budget","meet","meeting","zzz","","inv","invoice","invoice 4"];
+  const work=[],frame=[],counts=[];
+  for(const q of qs){
+    const t=performance.now();
+    el.value=q; el.dispatchEvent(new Event("input",{bubbles:true}));
+    await Promise.resolve(); void document.body.offsetHeight; work.push(performance.now()-t);
+    await new Promise(r=>requestAnimationFrame(()=>r())); await new Promise(r=>setTimeout(r,0)); frame.push(performance.now()-t);
+    counts.push(document.querySelectorAll("ul.list li.note").length);
+    await new Promise(r=>setTimeout(r,20));
+  }
+  el.value=""; el.dispatchEvent(new Event("input",{bubbles:true}));
+  const s=a=>{a.sort((x,y)=>x-y);return {median:+a[a.length>>1].toFixed(2),p95:+a[Math.floor(a.length*0.95)].toFixed(2),max:+a[a.length-1].toFixed(2)}};
+  ok.storage.set("bench-search",{n:qs.length,work:s(work),frame:s(frame),counts});
+})()"#;
+
+const HOOK_MAIN_SEES: &str = r#"(()=>{const ul=document.querySelector("ul.list");window.__seen=false;
+  new MutationObserver(()=>{if(!window.__seen&&ul.textContent.includes("benchpopup")){window.__seen=true;ok.storage.set("bench-popup-seen",Date.now());}}).observe(ul,{childList:true,subtree:true,characterData:true});})()"#;
+
+const HOOK_QUICK_READY: &str = r#"(()=>{const ta=document.querySelector("textarea");
+  const arm=()=>{const loop=()=>{if(document.activeElement===ta&&!document.hidden){ok.storage.set("bench-quick-ready",Date.now());return;}requestAnimationFrame(loop);};loop();};
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)arm();});window.addEventListener("focus",arm);})()"#;
+
+const QUICK_TYPE_AND_SAVE: &str = r#"(async()=>{const ta=document.querySelector("textarea");
+  ta.value="benchpopup saved from the pop-up";ta.dispatchEvent(new Event("input",{bubbles:true}));
+  await ok.storage.set("bench-popup-start",Date.now());
+  ta.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true}));})()"#;
+
+const WHICH_SELECTED: &str = r#"ok.storage.set("bench-selected",(document.querySelector("li.note.selected strong")||{}).textContent||null)"#;
+
+fn notes_dir(core: &Core) -> std::path::PathBuf {
+    crate::store::files_dir(&core.root, "notes")
+}
+
+fn note_with(core: &Core, needle: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(notes_dir(core)).ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().map(|n| n.to_string_lossy().contains(needle)).unwrap_or(false))
+}
+
+/// The Notes measurements (Phase 2). Needs the generated notes in the data folder (scripts/measure.ps1 -Mode notes does that).
+fn notes_scenario(app: &AppHandle, core: &Core, stage: &dyn Fn(&str, u64)) {
+    let count = std::fs::read_dir(notes_dir(core)).map(|r| r.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "md")).count()).unwrap_or(0);
+    core.log(&format!("NOTES notes on disk: {count}"));
+    let _ = host::ensure_popup(app);
+    stage("idle", 3000);
+
+    // 1. first open to list drawn
+    let t0 = Instant::now();
+    let r = host::open_page(app, "notes", None);
+    let _ = tauri::Emitter::emit_to(app, "main", "navigate", json!({ "kind": "module", "id": "notes", "label": "mod-notes" }));
+    if !wait_log(core, "READY mod-notes", 20000) {
+        core.log(&format!("NOTES-OPEN FAIL: the page never said ready ({r:?})"));
+    }
+    core.log(&format!("NOTES-OPEN first open to list drawn: {:.0} ms (wall) | {}", t0.elapsed().as_secs_f64() * 1000.0,
+        std::fs::read_to_string(core.root.join("core-log.txt")).unwrap_or_default().lines().rev().find(|l| l.contains("READY mod-notes")).unwrap_or("").trim()));
+    stage("notes-open", 2500);
+
+    // 2. typing and searching inside the page
+    clear_key(core, "notes", "bench-typing");
+    eval_in(app, "mod-notes", BENCH_TYPING);
+    match wait_for(core, "notes", "bench-typing", 20000) {
+        Some(v) => core.log(&format!("NOTES-TYPING keystroke to screen: {v}")),
+        None => core.log("NOTES-TYPING missing"),
+    }
+    sleep(1500); // let the auto-save settle
+    clear_key(core, "notes", "bench-search");
+    eval_in(app, "mod-notes", BENCH_SEARCH);
+    match wait_for(core, "notes", "bench-search", 20000) {
+        Some(v) => core.log(&format!("NOTES-SEARCH keystroke to list updated ({count} notes): {v}")),
+        None => core.log("NOTES-SEARCH missing"),
+    }
+
+    // 3. the Quick note pop-up: hotkey to a text box that is ready to type in
+    let t_first = epoch_ms();
+    let _ = host::show_module_popup(app, "notes", "quick");
+    core.log(&format!("NOTES-QUICK first creation returned after {:.0} ms", epoch_ms() - t_first));
+    sleep(1500);
+    eval_in(app, "mod-notes_u_quick", HOOK_QUICK_READY);
+    host::hide_popup(app);
+    sleep(800);
+    let mut ready = vec![];
+    for _ in 0..6 {
+        clear_key(core, "notes", "bench-quick-ready");
+        let t = epoch_ms();
+        let _ = host::show_module_popup(app, "notes", "quick");
+        if let Some(Value::Number(n)) = wait_for(core, "notes", "bench-quick-ready", 3000) {
+            ready.push(n.as_f64().unwrap_or(0.0) - t);
+        }
+        sleep(300);
+        host::hide_popup(app);
+        sleep(700);
+    }
+    let w = ready.iter().cloned().fold(0.0, f64::max);
+    core.log(&format!("NOTES-QUICK hotkey to text box ready (after first use): median {:.0} ms, worst {w:.0} ms over {} tries", median(&mut ready), ready.len()));
+
+    // 4. save in the pop-up -> the open Notes page shows it
+    eval_in(app, "mod-notes", HOOK_MAIN_SEES);
+    clear_key(core, "notes", "bench-popup-seen");
+    clear_key(core, "notes", "bench-popup-start");
+    let _ = host::show_module_popup(app, "notes", "quick");
+    sleep(600);
+    eval_in(app, "mod-notes_u_quick", QUICK_TYPE_AND_SAVE);
+    let seen = wait_for(core, "notes", "bench-popup-seen", 5000);
+    let start = store_value(core, "notes", "bench-popup-start");
+    match (seen, start) {
+        (Some(Value::Number(s)), Some(Value::Number(t))) => core.log(&format!("NOTES-POPUP-SYNC pop-up save to main page updated: {:.0} ms", s.as_f64().unwrap_or(0.0) - t.as_f64().unwrap_or(0.0))),
+        other => core.log(&format!("NOTES-POPUP-SYNC missing: {other:?}")),
+    }
+    host::hide_popup(app);
+    sleep(500);
+    core.log(&format!("NOTES-FILE pop-up note on disk: {}", note_with(core, "benchpopup").map(|p| p.display().to_string()).unwrap_or("MISSING".into())));
+
+    // 5. open a specific note from Quick Search: (a) the module page was unloaded, (b) the main window was closed to the tray
+    let target = note_with(core, "benchpopup").and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
+    let check_selected = |what: &str| {
+        clear_key(core, "notes", "bench-selected");
+        sleep(2500);
+        eval_in(app, "mod-notes", WHICH_SELECTED);
+        let got = wait_for(core, "notes", "bench-selected", 4000);
+        let ok_ = got.as_ref().and_then(|v| v.as_str()).is_some_and(|s| s.contains("benchpopup"));
+        core.log(&format!("ITEM-OPEN {} | {what} | selected title: {got:?}", if ok_ { "PASS" } else { "FAIL" }));
+    };
+    host::destroy_module(app, "notes");
+    sleep(500);
+    let _ = host::run_command(app, "notes", json!({ "itemId": target }));
+    check_selected("the module's page had been unloaded (idle)");
+    host::destroy_parent(app, "main");
+    if let Some(w) = app.get_window("main") {
+        let _ = w.destroy();
+    }
+    sleep(800);
+    let _ = host::run_command(app, "notes", json!({ "itemId": target }));
+    check_selected("the main window had been closed to the tray");
+
+    // 6. typed command, with the page closed (warm: the hidden window already exists)
+    host::destroy_module(app, "notes");
+    sleep(500);
+    for round in 0..2 {
+        let marker = format!("typedbench{round}");
+        let t = Instant::now();
+        let r = host::run_headless(app, "notes", "new-note", format!("{marker} buy toner"));
+        let mut ms = -1.0;
+        while t.elapsed() < Duration::from_secs(5) {
+            if note_with(core, &marker).is_some() {
+                ms = t.elapsed().as_secs_f64() * 1000.0;
+                break;
+            }
+            sleep(5);
+        }
+        core.log(&format!("NOTES-TYPED typed command to file saved ({}): {ms:.0} ms {r:?}", if round == 0 { "first, hidden window may be created now" } else { "warm" }));
+        sleep(1500);
+    }
+    core.log(&format!("WEBVIEWS at the end: {:?}", labels(app)));
+    stage("notes-end", 1500);
+}
+
+/// Run a little script inside the shell (the main window's own page). Its helpers: L(message) writes to the core log.
+fn shell_js(app: &AppHandle, code: &str) -> bool {
+    let pre = "(async()=>{const L=m=>window.__TAURI_INTERNALS__.invoke('log_line',{msg:m});const wait=ms=>new Promise(r=>setTimeout(r,ms));\
+const q=s=>document.querySelector(s);const qa=s=>[...document.querySelectorAll(s)];const byText=(s,t)=>qa(s).find(x=>x.textContent.trim().startsWith(t));\
+const click=(s,t)=>{const e=byText(s,t);if(e){e.click();}return !!e};\
+const check=(name,pass,detail)=>L('UI '+(pass?'PASS':'FAIL')+' | '+name+' | '+detail);try{";
+    let post = "}catch(e){L('UI FAIL | script error | '+e)}})()";
+    eval_in(app, "main", &format!("{pre}{code}{post}"))
+}
+
+/// Run a shell script and wait until it has logged `UI-STEP <name>`.
+fn step(app: &AppHandle, core: &Core, name: &str, code: &str) {
+    let marker = format!("UI-STEP {name}");
+    shell_js(app, &format!("{code};L('{marker}')"));
+    if !wait_log(core, &marker, 20000) {
+        core.log(&format!("UI FAIL | {name} | the step never finished"));
+    }
+}
+
+fn shot(core: &Core, name: &str) {
+    core.log(&format!("SHOT {name}"));
+    sleep(2200);
+}
+
+/// Is a module webview where the shell's content area is? (Physical pixels, a few pixels of slack.)
+fn bounds_check(app: &AppHandle, core: &Core, label: &str, name: &str) {
+    let rect = lock(&core.host).rect;
+    let (Some(win), Some(wv)) = (app.get_window("main"), app.get_webview(label)) else {
+        return core.log(&format!("UI FAIL | {name} | no {label} webview to measure"));
+    };
+    let sf = win.scale_factor().unwrap_or(1.0);
+    let (Ok(p), Ok(s)) = (wv.position(), wv.size()) else { return core.log(&format!("UI FAIL | {name} | can't read bounds")) };
+    let want = (rect.0 * sf, rect.1 * sf, rect.2 * sf, rect.3 * sf);
+    let got = (p.x as f64, p.y as f64, s.width as f64, s.height as f64);
+    let ok_ = (want.0 - got.0).abs() <= 3.0 && (want.1 - got.1).abs() <= 3.0 && (want.2 - got.2).abs() <= 3.0 && (want.3 - got.3).abs() <= 3.0;
+    core.log(&format!("UI {} | {name} | wanted {want:.0?} got {got:.0?}", if ok_ { "PASS" } else { "FAIL" }));
+}
+
+fn ui_scenario(app: &AppHandle, core: &Core) {
+    let _ = host::ensure_popup(app);
+    sleep(1500);
+    // ---- Settings, every section
+    step(app, core, "open-settings", "click('nav .item','Settings');await wait(900);check('Settings opens',!!q('.wrap aside'),'sections: '+qa('.wrap aside button').map(b=>b.textContent.trim()).join(', '))");
+    shot(core, "settings-general");
+    step(app, core, "general", "check('General: theme, autostart, idle, data folder',!!q('section select')&&!!q('section input[type=checkbox]')&&!!q('section input[type=number]')&&!!byText('section button','Change'),qa('section .field > span').map(s=>s.textContent.trim()).join(' | '));\
+check('General: data folder change is disabled in portable mode',!!byText('section button','Change')&&byText('section button','Change').disabled,'portable note: '+(qa('section p.dim').map(p=>p.textContent.trim().slice(0,60)).join('/')))");
+    step(app, core, "hotkeys", "click('.wrap aside button','Hotkeys');await wait(500);const rows=qa('.hk');check('Hotkeys lists Quick Search and the modules\\' hotkeys',rows.length>=3,rows.map(r=>r.querySelector('.name b').textContent+'='+r.querySelector('.keybtn').textContent.trim()).join('; '))");
+    shot(core, "settings-hotkeys");
+    step(app, core, "hotkey-rebind", "const b=qa('.keybtn').find(x=>x.closest('.hk').textContent.includes('Quick note'));b.click();await wait(300);\
+b.dispatchEvent(new KeyboardEvent('keydown',{key:'j',ctrlKey:true,altKey:true,bubbles:true}));await wait(900);\
+const after=qa('.keybtn').find(x=>x.closest('.hk').textContent.includes('Quick note')).textContent.trim();check('Hotkeys: rebind Quick note to Ctrl+Alt+J',after==='Ctrl+Alt+J',after);\
+const rs=qa('.hk').find(r=>r.textContent.includes('Quick note')).querySelector('.btn:not(.keybtn)');if(rs){rs.click();await wait(900);}\
+const back=qa('.keybtn').find(x=>x.closest('.hk').textContent.includes('Quick note')).textContent.trim();check('Hotkeys: Reset brings Ctrl+Alt+N back',back==='Ctrl+Alt+N',back)");
+    step(app, core, "modules", "click('.wrap aside button','Modules');await wait(600);const mods=qa('.mod');check('Modules lists every module with icon, status and permissions',mods.length>=4&&mods.every(m=>m.querySelector('.ic')),mods.map(m=>m.querySelector('b').textContent+':'+m.querySelector('.badge').textContent).join(', '));\
+check('Modules: icons are the module icons (Notes has one)',!!qa('.mod').find(m=>m.textContent.includes('Notes')).querySelector('img.ic'),'img.ic')");
+    shot(core, "settings-modules");
+    step(app, core, "module-settings", "click('.wrap aside button','Notes');await wait(600);const f=qa('section .field');check('Notes settings page shows its settings',f.length===2&&!!q('section input[type=number]')&&!!q('section select'),f.map(x=>x.textContent.trim().slice(0,40)).join(' | '));\
+const n=q('section input[type=number]');n.value='900';n.dispatchEvent(new Event('change',{bubbles:true}));await wait(700);const v=await window.__TAURI_INTERNALS__.invoke('core_state');const nn=v.modules.find(m=>m.id==='notes');check('Notes setting saved',nn.settingsValues.autosaveMs===900,JSON.stringify(nn.settingsValues));\
+n.value='600';n.dispatchEvent(new Event('change',{bubbles:true}));await wait(500)");
+    shot(core, "settings-notes");
+
+    // ---- Notes open in the content area, theme change reaches it
+    step(app, core, "open-notes", "click('nav .item','Notes');await wait(1500)");
+    bounds_check(app, core, "mod-notes", "Notes sits exactly in the content area");
+    shot(core, "notes-light");
+    step(app, core, "theme-dark", "click('nav .item','Settings');await wait(700);click('.wrap aside button','General');await wait(400);const s=q('section select');s.value='dark';s.dispatchEvent(new Event('change',{bubbles:true}));await wait(900);check('Settings: dark theme applied to the shell',document.documentElement.dataset.theme==='dark',document.documentElement.dataset.theme)");
+    eval_in(app, "mod-notes", r#"ok.storage.set("ui-theme", document.documentElement.dataset.theme)"#);
+    sleep(600);
+    core.log(&format!("UI {} | theme change reaches an open module without a reload | notes page data-theme = {:?}", if store_value(core, "notes", "ui-theme") == Some(json!("dark")) { "PASS" } else { "FAIL" }, store_value(core, "notes", "ui-theme")));
+    step(app, core, "show-notes-dark", "click('nav .item','Notes');await wait(1200)");
+    shot(core, "notes-dark");
+    step(app, core, "theme-system", "click('nav .item','Settings');await wait(700);click('.wrap aside button','General');await wait(400);const s=q('section select');s.value='system';s.dispatchEvent(new Event('change',{bubbles:true}));await wait(700)");
+
+    // ---- the permission prompt (turn a module off, then on), and where the module comes back
+    step(app, core, "turn-off", "click('nav .item','Settings');await wait(700);click('.wrap aside button','Modules');await wait(500);const m=qa('.mod').find(x=>x.textContent.includes('Notes'));m.querySelector('.head .btn').click();await wait(900);check('Turn off: Notes is off',qa('.mod').find(x=>x.textContent.includes('Notes')).querySelector('.badge').textContent==='Off','status')");
+    step(app, core, "turn-on", "const m=qa('.mod').find(x=>x.textContent.includes('Notes'));m.querySelector('.head .btn').click();await wait(700);check('Turn on: the permission prompt appears',!!q('.dialog[aria-label=\"Allow module\"]'),q('.dialog')?q('.dialog').textContent.replace(/\\s+/g,' ').slice(0,200):'no dialog')");
+    shot(core, "permission-prompt");
+    step(app, core, "allow", "byText('.dialog .btn','Allow').click();await wait(900);check('Allow: the prompt closes and Notes is on',!q('.dialog')&&qa('.mod').find(x=>x.textContent.includes('Notes')).querySelector('.badge').textContent==='On','ok')");
+    step(app, core, "back-to-notes", "click('nav .item','Notes');await wait(1500)");
+    bounds_check(app, core, "mod-notes", "after the prompt, Notes is back exactly in the content area");
+
+    // ---- "An update asks for new permissions" -> Approve
+    if let Some(a) = lock(&core.settings).approvals.get_mut("notes") {
+        a.permissions.clear();
+    }
+    let _ = tauri::Emitter::emit(app, "modules-changed", ());
+    sleep(700);
+    step(app, core, "approve-banner", "click('nav .item','Settings');await wait(700);click('.wrap aside button','Modules');await wait(600);const w=qa('.mod').find(x=>x.textContent.includes('Notes')).querySelector('.warn');check('An update asking for permissions shows the Approve banner',!!w&&/Approve/.test(w.textContent),w?w.textContent.trim().slice(0,80):'no banner')");
+    shot(core, "approve-banner");
+    step(app, core, "approve-open-prompt", "click('nav .item','Notes');await wait(900);check('Opening a module with unapproved permissions asks first',!!q('.dialog[aria-label=\"Allow module\"]')&&!!q('.dialog li.new'),q('.dialog')?q('.dialog').textContent.replace(/\\s+/g,' ').slice(0,160):'no dialog')");
+    shot(core, "approve-prompt");
+    step(app, core, "dont-enable", "byText('.dialog .btn','Don').click();await wait(600);check('Don\\'t enable closes the prompt',!q('.dialog'),'ok')");
+    step(app, core, "approve", "await window.__TAURI_INTERNALS__.invoke('module_enable',{id:'notes'});await wait(500);const st=await window.__TAURI_INTERNALS__.invoke('core_state');const n=st.modules.find(x=>x.id==='notes');check('Approve (the command behind the Approve button): the new permission is approved',!n.needsApproval,JSON.stringify(n.permissions))");
+
+    // ---- not responding: Wait, then Close it
+    step(app, core, "open-freeze", "click('nav .item','Freeze');await wait(1500)");
+    bounds_check(app, core, "mod-freeze", "Freeze sits in the content area before it freezes");
+    host::send_to_label(app, "mod-freeze", "command", json!({ "commandId": "freeze" }));
+    let t = Instant::now();
+    wait_log(core, "WATCHDOG flagged mod-freeze", 15000);
+    core.log(&format!("UI-INFO the watchdog flagged Freeze after {:.1} s", t.elapsed().as_secs_f64()));
+    sleep(1000);
+    step(app, core, "stuck-dialog", "check('Not responding: the dialog appears',!!q('[role=alertdialog]'),q('[role=alertdialog]')?q('[role=alertdialog]').textContent.replace(/\\s+/g,' ').slice(0,140):'no dialog')");
+    shot(core, "not-responding");
+    step(app, core, "wait", "byText('[role=alertdialog] .btn','Wait').click();await wait(800);check('Wait: the dialog closes',!q('[role=alertdialog]'),'ok')");
+    bounds_check(app, core, "mod-freeze", "after Wait, the frozen module's window is still where it was");
+    let again = wait_log_after(core, "UI-STEP wait", "WATCHDOG flagged mod-freeze", 30000);
+    sleep(800);
+    step(app, core, "stuck-again", &format!("check('Wait: after the grace time the question comes back',!!q('[role=alertdialog]'),'watchdog flagged again: {again}')"));
+    step(app, core, "close-it", "byText('[role=alertdialog] .btn','Close it').click();await wait(1200);check('Close it: the dialog closes',!q('[role=alertdialog]'),'ok')");
+    core.log(&format!("UI {} | Close it frees the frozen module | webviews now {:?}", if app.get_webview("mod-freeze").is_none() { "PASS" } else { "FAIL" }, labels(app)));
+    step(app, core, "after-close", "click('nav .item','Notes');await wait(1500)");
+    bounds_check(app, core, "mod-notes", "after the not-responding prompt, Notes is back exactly in the content area");
+    core.log("UI-DONE");
+}
+
+/// Is there a log line `needle` after the first line containing `after`?
+fn wait_log_after(core: &Core, after: &str, needle: &str, max_ms: u64) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(max_ms) {
+        let log = std::fs::read_to_string(core.root.join("core-log.txt")).unwrap_or_default();
+        if let Some(i) = log.find(after) {
+            if log[i..].contains(needle) {
+                return true;
+            }
+        }
+        sleep(200);
+    }
+    false
 }
 
 pub fn start(app: AppHandle) {
@@ -103,6 +457,42 @@ pub fn start(app: AppHandle) {
             let ok = nosy(&app, &core);
             sleep(300);
             app.exit(if ok { 0 } else { 1 });
+            return;
+        }
+        if scenario == "ui" {
+            ui_scenario(&app, &core);
+            stage("done", 300);
+            return;
+        }
+        if scenario == "datadir" {
+            // change the data folder like Settings does (copying everything), then quit; the harness restarts and looks
+            let target = std::env::var("OK_DATADIR_TARGET").unwrap_or_default();
+            let r = commands::set_data_dir_inner(&app, &target, true);
+            core.log(&format!("DATADIR moved to {target}: {r:?}"));
+            sleep(500);
+            app.exit(0);
+            return;
+        }
+        if scenario == "notes" {
+            notes_scenario(&app, &core, &stage);
+            stage("done", 500);
+            return;
+        }
+        if scenario == "notes-typed" {
+            // a fresh start, a typed command as the very first thing: the "cold" number
+            let t = Instant::now();
+            let r = host::run_headless(&app, "notes", "new-note", "coldtyped buy toner".into());
+            let mut ms = -1.0;
+            while t.elapsed() < Duration::from_secs(8) {
+                if note_with(&core, "coldtyped").is_some() {
+                    ms = t.elapsed().as_secs_f64() * 1000.0;
+                    break;
+                }
+                sleep(5);
+            }
+            core.log(&format!("NOTES-TYPED-COLD typed command to file saved, fresh start: {ms:.0} ms {r:?}"));
+            sleep(1500);
+            stage("done", 300);
             return;
         }
         if scenario == "search" {

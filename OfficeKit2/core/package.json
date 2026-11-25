@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "npm run build:sdk && vite build",
-    "build:sdk": "vite build -c vite.sdk.config.ts",
+    "build:sdk": "vite build -c vite.sdk.config.ts && node scripts/gen-sdk-types.mjs",
+    "build:types": "node scripts/gen-sdk-types.mjs",
     "tauri": "tauri",
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },

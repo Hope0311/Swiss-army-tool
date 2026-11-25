@@ -8,7 +8,7 @@ export type Manifest = {
   version: string;
   contributes: {
     pages: { id: string; title: string; entry: string }[];
-    commands: { id: string; title: string }[];
+    commands: { id: string; title: string; prefix?: string; entry?: string }[];
     hotkeys: { id: string; title: string; default: string; popup?: string }[];
     popups: { id: string; entry: string; width: number; height: number }[];
     settings: SettingDef[];
@@ -21,6 +21,8 @@ export type Mod = {
   author: string;
   description: string;
   icon: string | null;
+  iconData: string | null;
+  notices: string[];
   status: "on" | "off" | "broken" | "unresponsive";
   reason: string | null;
   needsApproval: boolean;
@@ -40,7 +42,7 @@ export type CoreState = {
   active: { label: string; id: string } | null;
   autotest: boolean;
 };
-export type Hit = { kind: string; module: string | null; id: string; title: string; subtitle: string };
+export type Hit = { kind: string; module: string | null; id: string; title: string; subtitle: string; text?: string };
 
 export const coreState = () => invoke<CoreState>("core_state");
 

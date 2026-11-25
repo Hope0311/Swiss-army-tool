@@ -40,6 +40,16 @@ pub struct Page {
 pub struct Command {
     pub id: String,
     pub title: String,
+    /// Typed command: "n" lets the user type "n buy toner" in Quick Search (1-3 lowercase letters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    /// The .html page a typed command runs in (hidden). Defaults to the module's first page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+}
+
+pub fn valid_prefix(p: &str) -> bool {
+    (1..=3).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_lowercase())
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -244,6 +254,7 @@ pub fn validate(m: &Manifest, folder_name: &str, dir: &Path, check_files: bool) 
         entry_ok("pop-up", &p.entry)?;
     }
     let mut ids = HashSet::new();
+    let mut prefixes: HashSet<String> = HashSet::new();
     for cmd in &c.commands {
         ident("command", &cmd.id)?;
         if !ids.insert(&cmd.id) {
@@ -251,6 +262,20 @@ pub fn validate(m: &Manifest, folder_name: &str, dir: &Path, check_files: bool) 
         }
         if cmd.title.trim().is_empty() {
             return Err(format!("The command “{}” needs a title.", cmd.id));
+        }
+        if let Some(p) = &cmd.prefix {
+            if !valid_prefix(p) {
+                return Err(format!("The prefix “{p}” of the command “{}” must be 1 to 3 lowercase letters (like “n”).", cmd.id));
+            }
+            if !prefixes.insert(p.clone()) {
+                return Err(format!("Two commands of this module use the prefix “{p}”."));
+            }
+        }
+        if let Some(e) = &cmd.entry {
+            if cmd.prefix.is_none() {
+                return Err(format!("The command “{}” has an entry but no prefix (only typed commands run in a hidden page).", cmd.id));
+            }
+            entry_ok("command", e)?;
         }
     }
     let mut ids = HashSet::new();
@@ -548,6 +573,34 @@ mod tests {
         assert!(check_setting_value(&s, &serde_json::json!(5)).is_ok());
         assert!(check_setting_value(&s, &serde_json::json!(50)).is_err());
         assert!(check_setting_value(&s, &serde_json::json!("x")).is_err());
+    }
+
+    #[test]
+    fn typed_command_prefixes_are_validated() {
+        let cmd = |id: &str, prefix: Option<&str>, entry: Option<&str>| Command { id: id.into(), title: "T".into(), prefix: prefix.map(String::from), entry: entry.map(String::from) };
+        for bad in ["", "N", "abcd", "n1", "n ", "é", "n-"] {
+            let mut m = base();
+            m.contributes.commands.push(cmd("c", Some(bad), None));
+            assert!(check(&m).unwrap_err().contains("prefix"), "should reject prefix {bad:?}");
+        }
+        for ok in ["n", "ab", "abc"] {
+            let mut m = base();
+            m.contributes.commands.push(cmd("c", Some(ok), None));
+            assert!(check(&m).is_ok(), "should accept prefix {ok:?}");
+        }
+        let mut m = base();
+        m.contributes.commands.push(cmd("a", Some("n"), None));
+        m.contributes.commands.push(cmd("b", Some("n"), None));
+        assert!(check(&m).unwrap_err().contains("same") || check(&m).unwrap_err().contains("prefix"));
+        let mut m = base();
+        m.contributes.commands.push(cmd("a", None, Some("h.html")));
+        assert!(check(&m).unwrap_err().contains("no prefix"));
+        let mut m = base();
+        m.contributes.commands.push(cmd("a", Some("n"), Some("../h.html")));
+        assert!(check(&m).unwrap_err().contains("safe path"));
+        // the manifest field is spelled "prefix"
+        let m: Manifest = serde_json::from_str(r#"{"id":"demo","name":"D","version":"0.1.0","api":1,"contributes":{"commands":[{"id":"q","title":"Q","prefix":"n"}]}}"#).unwrap();
+        assert_eq!(m.contributes.commands[0].prefix.as_deref(), Some("n"));
     }
 
     #[test]

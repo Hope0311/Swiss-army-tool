@@ -2,7 +2,9 @@
 
 mod autotest;
 mod calls;
+mod check;
 mod commands;
+mod devwatch;
 mod host;
 mod hotkeys;
 mod manifest;
@@ -56,6 +58,8 @@ fn on_hotkey(app: &tauri::AppHandle, key: String) {
     });
 }
 
+pub use check::check_module_cli;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let (root, portable) = store::resolve_root();
@@ -86,13 +90,15 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .register_uri_scheme_protocol("okmod", |ctx, req| {
             let core = ctx.app_handle().state::<Core>();
-            scheme::respond(req.uri().path(), |id| core.active_manifest(id).and_then(|_| core.module(id)).map(|r| r.dir))
+            let theme = lock(&core.settings).theme.clone();
+            scheme::respond(req.uri().path(), &theme, |id| core.active_manifest(id).and_then(|_| core.module(id)).map(|r| r.dir))
         })
         .manage(core)
         .setup(move |app| {
             let handle = app.handle().clone();
             let core = app.state::<Core>();
             core.log("setup start");
+            core.log(&format!("ROOT {} portable={}", core.root.display(), core.portable));
             let ms = core.rescan();
             core.log(&format!("startup scan: {} modules in {ms:.3} ms", lock(&core.mods).len()));
             store::daily_backup(&root);
@@ -101,6 +107,7 @@ pub fn run() {
             hotkeys::apply(&handle);
             host::start_background(handle.clone());
             calls::start_store_flusher(handle.clone());
+            devwatch::start(handle.clone());
 
             // The pop-up window is created lazily: about 3 seconds after start, or on first use.
             if std::env::var("OK_NOPOPUP").is_err() {
@@ -148,6 +155,8 @@ pub fn run() {
             commands::autostart_get,
             commands::autostart_set,
             commands::log_line,
+            commands::data_dir_pick,
+            commands::data_dir_set,
         ])
         .build(tauri::generate_context!())
         .expect("error while building OfficeKit");

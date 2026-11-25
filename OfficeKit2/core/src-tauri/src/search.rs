@@ -36,6 +36,9 @@ pub struct Hit {
     pub id: String,
     pub title: String,
     pub subtitle: String,
+    /// For a typed command: the text after the prefix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[derive(Default)]
@@ -72,6 +75,14 @@ impl SearchIndex {
     pub fn remove(&mut self, module: &str) {
         self.published.remove(module);
     }
+}
+
+/// "n buy toner" -> ("n", "buy toner"). A prefix is 1-3 lowercase letters, then a space, then some text.
+pub fn parse_typed(q: &str) -> Option<(&str, &str)> {
+    let q = q.trim_start();
+    let (p, rest) = q.split_once(' ')?;
+    let text = rest.trim();
+    (crate::manifest::valid_prefix(p) && !text.is_empty()).then_some((p, text))
 }
 
 /// Score `hay` against the (lower-case) query; None when it doesn't match. Higher is better.
@@ -140,6 +151,16 @@ mod tests {
         assert!(score("open settings", "xyz").is_none());
         assert!(score("open settings", "settings open").is_some());
         assert_eq!(score("anything", ""), Some(0));
+    }
+
+    #[test]
+    fn typed_commands_are_recognised() {
+        assert_eq!(parse_typed("n buy toner"), Some(("n", "buy toner")));
+        assert_eq!(parse_typed("  n   buy  toner  "), Some(("n", "buy  toner")));
+        assert_eq!(parse_typed("abc x"), Some(("abc", "x")));
+        for no in ["n", "n ", "n   ", "N buy", "abcd x", "n1 x", "buy", "", " "] {
+            assert_eq!(parse_typed(no), None, "{no:?}");
+        }
     }
 
     #[test]

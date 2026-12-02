@@ -5,6 +5,7 @@
   "api": 1,
   "author": "Your name",
   "description": "What this tool does, in one sentence",
+  "group": "",
   "icon": "icon.svg",
   "permissions": [],
   "contributes": {

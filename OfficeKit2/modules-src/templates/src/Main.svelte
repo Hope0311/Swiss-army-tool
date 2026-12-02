@@ -184,7 +184,7 @@
         <div class="grid">
           <label class="col small">Title<input bind:this={titleEl} type="text" bind:value={draft.title} oninput={() => (dirty = true)} /></label>
           <label class="col small">Category<input type="text" list="cats" bind:value={draft.category} oninput={() => (dirty = true)} /></label>
-          <label class="col small">Shortcut keyword (optional)<input type="text" bind:value={draft.keyword} oninput={() => (dirty = true)} placeholder="e.g. thx" /></label>
+          <label class="col small">Keyword (optional)<input type="text" bind:value={draft.keyword} oninput={() => (dirty = true)} placeholder="e.g. thx" /></label>
         </div>
         <datalist id="cats">{#each cats as c}<option value={c}></option>{/each}</datalist>
         <div class="row small wrapping">

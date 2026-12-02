@@ -5,10 +5,11 @@
   --side-text: #e8edf7;
   --side-dim: #8fa0bf;
   --text: #1b2330;
-  --dim: #667085;
+  --dim: #5b6577;
   --line: #e2e6ee;
   --primary: #2563eb;
   --primary-text: #ffffff;
+  --primary-fill: #2563eb;
   --danger: #c62828;
   --ok: #1b8a4b;
   --warn: #b45309;
@@ -24,6 +25,7 @@
   --dim: #9aa6bd;
   --line: #2a3242;
   --primary: #4b83f5;
+  --primary-fill: #3868d6;
   --danger: #ef6b6b;
   --ok: #46c27e;
   --warn: #e0a24a;
@@ -40,6 +42,7 @@
     --dim: #9aa6bd;
     --line: #2a3242;
     --primary: #4b83f5;
+    --primary-fill: #3868d6;
     --danger: #ef6b6b;
     --ok: #46c27e;
     --warn: #e0a24a;
@@ -74,7 +77,7 @@ button {
   transform: scale(0.98);
 }
 .btn.primary {
-  background: var(--primary);
+  background: var(--primary-fill);
   border-color: var(--primary);
   color: var(--primary-text);
 }
@@ -99,4 +102,8 @@ select:focus,
 button:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
   outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }

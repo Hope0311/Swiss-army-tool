@@ -5,6 +5,7 @@
   "api": 1,
   "author": "Ivan",
   "description": "Plain-English reminders and countdown timers that go off on time, even when OfficeKit is in the background. Ctrl+Alt+R, or type “r 3pm call Ahmad” or “t 10” in Quick Search.",
+  "group": "Capture",
   "icon": "icon.svg",
   "permissions": [
     "schedule",

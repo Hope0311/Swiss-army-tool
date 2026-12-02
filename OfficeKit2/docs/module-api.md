@@ -54,6 +54,7 @@ OfficeKit is strict: a field it doesn't know is an error (so typos get caught), 
 | `api` | yes | `1`. Newer values show "needs a newer OfficeKit". |
 | `author` | no | Up to 80 characters. Shown in the permission prompt. |
 | `description` | no | Up to 300 characters. |
+| `group` | no | Up to 30 characters. A heading to file the tool under in the sidebar and on Home, for example `Capture` or `Files`. Tools with the same text sit together (headings are sorted A to Z). Leave it out and the tool is listed with the other ungrouped tools. OfficeKit has no built-in list of groups. |
 | `icon` | no | A file inside the folder (for example `icon.svg`). |
 | `permissions` | no | A list from the table below. An unknown permission makes the module Broken. |
 | `uses` | no | Data you read from another module, as `"module-id/share-id"` (up to 8). The user approves each one like a permission. See "Shared data between modules". |
@@ -105,7 +106,7 @@ A module can use a permission only if it is **declared in `module.json`** and **
 | `clipboard` | Read and copy text on your clipboard | `ok.clipboard.*` |
 | `search` | Add its own items to Quick Search | `ok.search.publish` |
 | `files:pick` | Ask you to choose files, then read the ones you choose | `ok.files.pick`, `ok.files.readPicked` |
-| `files:save` | Ask you where to save a file, then save it there | `ok.files.saveAs` |
+| `files:save` | Ask you where to save files (or which folder to save them in), then save them there | `ok.files.saveAs`, `ok.files.pickFolder`, `ok.files.saveInto` |
 | `notify` | Show Windows notifications | `ok.notify` |
 | `schedule` | Show reminders and alerts at times it sets, even when OfficeKit is in the background | `ok.schedule.*`. Also lets OfficeKit show a Windows notification for the alert (so `notify` is implied for alerts, and you don't need to ask for it). |
 | `email` | Start an email in your email app | `ok.os.email` |
@@ -151,6 +152,8 @@ Every call returns a promise. A failure rejects with `{ code, message }` where `
 | `ok.files.pick({multiple?, filters?})` | `files:pick` | Shows the Windows open dialog. Returns `[{handle, name, size}]` (empty if cancelled). `filters` is `[{name, extensions: ["txt"]}]`. |
 | `ok.files.readPicked(handle, {as})` | `files:pick` | Reads a file the user picked. The module never learns the real path, and a handle only works for the module that received it. |
 | `ok.files.saveAs({defaultName?, filters?}, data)` | `files:save` | Shows the save dialog, then writes `data`. Returns `{saved, name?}`. |
+| `ok.files.pickFolder()` | `files:save` | Shows the Windows folder dialog. Returns `{handle, name}`, or `null` if cancelled. The module never learns the real path. It can only **save into** the folder, never read or list it. |
+| `ok.files.saveInto(folderHandle, name, data)` | `files:save` | Saves `data` in a folder the person chose. `name` must be one plain file name (no folders; no `.exe`, `.bat`, `.lnk` and other program types). A file that is already there is **never replaced**: the new one is called `name (2).ext`. Returns `{name}`, the name it really got. Up to 100 MB. |
 | `ok.notify(title, body?)` | `notify` | A Windows notification. |
 | `ok.schedule.set(job)` / `cancel(id)` / `list()` | `schedule` | Alerts at a time you choose, kept by OfficeKit itself (they fire when your module isn't open). See "Alerts that fire on time". |
 | `ok.clipboard.writeHtml(html, text)` | `clipboard` | Puts formatted text **and** plain text on the clipboard, so pasting into Outlook or Word keeps the formatting. `<script>`, event handlers (`onclick=…`) and `javascript:` links are removed first. Up to 1 MB. |
@@ -163,6 +166,8 @@ Every call returns a promise. A failure rejects with `{ code, message }` where `
 | `ok.ui.close()` | none | Closes the pop-up (when called from a pop-up page). Pop-ups also close on Esc. |
 | `ok.ready()` | none | Tell OfficeKit the page has drawn (used for timing and the watchdog). Call it once when your UI is up. |
 | `ok.ping()` | none | Round trip to the core. Handy for testing. |
+
+**Dropped files.** A page can take files dropped on it with the browser's own `dragover` / `drop` events (`event.dataTransfer.files`, and `webkitGetAsEntry()` for whole folders). It gets the file *contents* as `File` objects and never a path. Call `event.preventDefault()` on `dragover` and `drop`. `modules-src/_shared/files.ts` has a ready-made `dropFiles` action and `Source` type (picked or dropped files behind one `read()`); `modules-src/_shared/output.ts` has the "save one file / save many into a folder" helpers.
 
 Paths for `ok.files.*` are relative to the module's own folder (`Documents\OfficeKit2\data\<id>\files\`). `..`, backslashes, drive letters (`C:`), absolute paths, Windows device names (`con`, `nul`...) and links that lead outside are all refused.
 
@@ -321,4 +326,4 @@ In a **development build** of OfficeKit (never in a release build) the core watc
 - **Idle unload.** A module's window is closed after it has been out of sight for the idle time (default 10 minutes; Settings → General). It comes back fresh when opened. Keep anything important in `ok.storage`.
 - **Pop-ups.** A pop-up page is a separate window from the main page. They don't share variables; share through storage, files and `ok.broadcast`.
 - **Updating a module.** Replace the files and bump `version`. If the new version asks for more permissions, the user is asked again.
-- **Examples.** `OfficeKit2/modules/sample` uses everything above. `OfficeKit2/modules/nosy` tries to break the rules and must always say PASS. `OfficeKit2/templates/module-basic` is the smallest working module, `OfficeKit2/templates/module-svelte` is the Svelte starter, `OfficeKit2/modules-src/notes` is a real tool. Every change to this API is written down with its reason in `OfficeKit2/docs/api-changes.md`.
+- **Examples.** `OfficeKit2/modules/sample` uses everything above. `OfficeKit2/modules/nosy` tries to break the rules and must always say PASS. `OfficeKit2/templates/module-basic` is the smallest working module, `OfficeKit2/templates/module-svelte` is the Svelte starter, `OfficeKit2/modules-src/notes` is a real tool, and `modules-src/images` and `modules-src/pdf` show batch work (workers, WebAssembly, saving into a chosen folder). Every change to this API is written down with its reason in `OfficeKit2/docs/api-changes.md`.

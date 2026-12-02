@@ -5,6 +5,7 @@
   "api": 1,
   "author": "Ivan",
   "description": "A simple task list: Today, Upcoming, All and Done. Ctrl+Alt+D to add a task from anywhere, or type “td send report fri” in Quick Search.",
+  "group": "Capture",
   "icon": "icon.svg",
   "permissions": [
     "schedule",

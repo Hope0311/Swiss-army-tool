@@ -2,7 +2,7 @@
   // One text box with a live preview of what was understood ("Friday 28 Nov, 10:00 AM"). Enter saves.
   import { onMount } from "svelte";
   import { parseReminder } from "../../_shared/reminderParser";
-  import { describeLong, describeDay, type Repeat } from "../../_shared/when";
+  import { describeLong, describeDay, REPEAT_LABEL, type Repeat } from "../../_shared/when";
   import { errMsg } from "../../_shared/data";
   import { createReminder } from "./lib/store";
 
@@ -73,12 +73,7 @@
     {/if}
     <span class="right row">
       <select bind:value={repeat} aria-label="Repeat">
-        <option value="none">Never repeat</option>
-        <option value="daily">Daily</option>
-        <option value="weekdays">Weekdays</option>
-        <option value="weekly">Weekly</option>
-        <option value="monthly">Monthly</option>
-        <option value="yearly">Yearly</option>
+        {#each Object.entries(REPEAT_LABEL) as [kind, label]}<option value={kind}>{kind === "none" ? "Never repeat" : label}</option>{/each}
       </select>
       <button class="primary" onclick={save}>Set reminder</button>
     </span>

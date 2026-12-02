@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "../../_shared/Icon.svelte";
   import { onMount, tick } from "svelte";
   import { fmtWhen } from "../../_shared/util";
   import { REPEAT_LABEL, type Repeat, ymdOf } from "../../_shared/when";
@@ -161,8 +162,7 @@
                 <input type="date" bind:value={editing.date} aria-label="Date" />
                 <input type="time" bind:value={editing.time} aria-label="Time" />
                 <select bind:value={editing.repeat} aria-label="Repeat">
-                  <option value="none">Never repeat</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option>
-                  <option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option>
+                  {#each Object.entries(REPEAT_LABEL) as [kind, label]}<option value={kind}>{kind === "none" ? "Never repeat" : label}</option>{/each}
                 </select>
                 <button class="primary" onclick={saveEdit}>Save</button><button onclick={() => (editing = null)}>Cancel</button>
               </div>
@@ -170,7 +170,7 @@
           {:else}
             <div class="item" class:focus={focusId === r.id} id={"r-" + r.id}>
               {#if r.done}
-                <button class="icon ghost" title="Mark not done" aria-label="Mark not done" onclick={() => reopen(r)}>↩</button>
+                <button class="icon ghost" title="Mark not done" aria-label="Mark not done" onclick={() => reopen(r)}><Icon name="undo" /></button>
               {:else}
                 <button class="icon ghost done-btn" title="Done" aria-label="Done" onclick={() => complete(r)}>✓</button>
               {/if}
@@ -183,8 +183,8 @@
                   {#if snoozedUntil["r:" + r.id]}<span class="badge warn">snoozed until {fmtWhen(snoozedUntil["r:" + r.id], now).replace("Today ", "")}</span>{/if}
                 </div>
               </div>
-              {#if !r.done}<button class="icon ghost" title="Edit" aria-label="Edit" onclick={() => startEdit(r)}>✎</button>{/if}
-              <button class="icon ghost" title="Delete" aria-label="Delete" onclick={() => remove(r)}>🗑</button>
+              {#if !r.done}<button class="icon ghost" title="Edit" aria-label="Edit" onclick={() => startEdit(r)}><Icon name="edit" /></button>{/if}
+              <button class="icon ghost" title="Delete" aria-label="Delete" onclick={() => remove(r)}><Icon name="trash" /></button>
             </div>
           {/if}
         {:else}
@@ -216,7 +216,7 @@
         <div class="card timer" class:fin={t.kind === "timer" && t.state === "finished"}>
           <div class="row">
             <strong class="ellipsis">{t.label || (t.kind === "stopwatch" ? "Stopwatch" : "Timer")}</strong>
-            <button class="icon ghost right" title="Remove" aria-label="Remove" onclick={() => timerAction(t.id, "remove")}>✕</button>
+            <button class="icon ghost right" title="Remove" aria-label="Remove" onclick={() => timerAction(t.id, "remove")}><Icon name="x" /></button>
           </div>
           <div class="clock">{timerShown(t, now)}</div>
           {#if t.kind === "timer" && t.totalMs}<div class="bar"><div style="width:{Math.max(0, Math.min(100, (100 * (t.state === 'finished' ? 0 : t.state === 'running' ? Math.max(0, t.endAt - now) : t.remainingMs)) / t.totalMs))}%"></div></div>{/if}

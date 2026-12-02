@@ -15,13 +15,18 @@
 #   powershell -File scripts/measure.ps1 -Mode everyday-mem    # Phase 3: memory with each of the four new modules open
 #   powershell -File scripts/measure.ps1 -Mode everyday-keys   # Phase 3: really presses Ctrl+Alt+R / D / T / C and checks each one opens its own pop-up
 #   powershell -File scripts/measure.ps1 -Mode everyday-click  # Phase 3: a REAL mouse click on an alert button
+#   powershell -File scripts/measure.ps1 -Mode files           # Phase 4: Images and PDF run for real (drop files, press buttons, look at the saved files)
 #   powershell -File scripts/measure.ps1 -Mode notes-typed     # a typed command ("n buy toner") as the very first thing after a fresh start
 #
-# Pass -Exe to test another build. By default the "fast" profile build is used; build with
-#   cargo build --profile fast --features tauri/custom-protocol     (quick)   or   npm run tauri build -- --no-bundle   (release)
+# These checks need a TEST build: the test hooks (the OK_AUTOTEST switch and the autotest*.rs checks) are compiled out of the
+# normal release exe so they cannot change what the shipped app does. Build the test exe with
+#   npm run tauri build -- --no-bundle --features autotest -- --target-dir target/autotest
+# which this script uses first. Pass -Exe to test another build (it must also have been built with --features autotest);
+# otherwise it falls back to target\release, then the "fast" profile build:
+#   cargo build --profile fast --features tauri/custom-protocol,autotest
 # Memory = private working set (Task Manager "Details" default), summed over the app + every msedgewebview2.exe under it.
 param(
-  [ValidateSet("show","nosy", "auto", "idle", "cold", "hotkey", "notes", "notes-typed", "ui", "datadir", "everyday", "missed", "everyday-idle", "everyday-mem", "everyday-keys", "everyday-click")][string]$Mode = "nosy",
+  [ValidateSet("show","nosy", "auto", "idle", "cold", "hotkey", "notes", "notes-typed", "ui", "datadir", "everyday", "missed", "everyday-idle", "everyday-mem", "everyday-keys", "everyday-click", "files", "layout")][string]$Mode = "nosy",
   [switch]$Dummies, [switch]$Popup, [string]$Exe = "", [int]$IdleSecs = 8, [int]$NoteCount = 1000, [string[]]$Extra = @()
 )
 $ErrorActionPreference = "Stop"
@@ -30,7 +35,8 @@ $repoMods = Join-Path (Split-Path -Parent $core) "modules"
 if (-not $Exe) {
   $rel = "$core\src-tauri\target\release\officekit2-core.exe"
   $fast = "$core\src-tauri\target\fast\officekit2-core.exe"
-  $Exe = if ((Test-Path $rel) -and (-not (Test-Path $fast) -or (Get-Item $rel).LastWriteTime -gt (Get-Item $fast).LastWriteTime)) { $rel } else { $fast }
+  $auto = "$core\src-tauri\target\autotest\release\officekit2-core.exe"
+  $Exe = if (Test-Path $auto) { $auto } elseif ((Test-Path $rel) -and (-not (Test-Path $fast) -or (Get-Item $rel).LastWriteTime -gt (Get-Item $fast).LastWriteTime)) { $rel } else { $fast }
 }
 $run = Join-Path $core "test-run"
 Add-Type @"
@@ -49,7 +55,7 @@ Start-Sleep -Milliseconds 800
 if (Test-Path $run) { Remove-Item $run -Recurse -Force }
 New-Item -ItemType Directory "$run\OfficeKit2-data\modules" | Out-Null
 Copy-Item $Exe $run
-foreach ($m in "sample", "nosy", "freeze", "notes", "reminders", "todo", "templates", "contacts") { Copy-Item "$repoMods\$m" "$run\OfficeKit2-data\modules\$m" -Recurse }
+foreach ($m in "sample", "nosy", "freeze", "notes", "reminders", "todo", "templates", "contacts", "images", "pdf") { Copy-Item "$repoMods\$m" "$run\OfficeKit2-data\modules\$m" -Recurse }
 if ($Dummies) {
   1..21 | ForEach-Object {
     $n = "dummy-{0:d2}" -f $_; $d = "$run\OfficeKit2-data\modules\$n"; New-Item -ItemType Directory $d | Out-Null
@@ -66,7 +72,7 @@ $allPerms = '["clipboard","search","files:pick","files:save","notify"]'
 $ap = @{
   "sample" = $allPerms; "freeze" = "[]"; "nosy" = '["clipboard","schedule","email"]'; "notes" = '["search"]';
   "reminders" = '["schedule","search"]'; "todo" = '["schedule","search"]'; "templates" = '["clipboard","search","uses:contacts/people"]';
-  "contacts" = '["clipboard","search","email","files:pick","files:save"]'
+  "contacts" = '["clipboard","search","email","files:pick","files:save"]'; "images" = '["files:pick","files:save"]'; "pdf" = '["files:pick","files:save"]'
 }
 $approvals = ($ap.Keys | Sort-Object | ForEach-Object { '"' + $_ + '":{"version":"0.1.0","permissions":' + $ap[$_] + '}' }) -join ","
 $enabled = (($ap.Keys | Sort-Object | ForEach-Object { '"' + $_ + '":true' }) -join ",")
@@ -120,16 +126,16 @@ function Press($vks) {
 }
 
 if ($Mode -eq "show") {   # opens the sample module in the main window and saves a screenshot to test-run/show.png
-  $env:OK_AUTOTEST = "open:sample"; $env:OK_NOPOPUP = "1"; $env:OK_HOLD = "1"
+  $showId = if ($env:SHOW_MODULE) { $env:SHOW_MODULE } else { "sample" }; $env:OK_AUTOTEST = "open:$showId"; $env:OK_NOPOPUP = "1"; $env:OK_HOLD = "1"
   $p, $sw = Start-App
   Start-Sleep -Seconds 7
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   $b = [Windows.Forms.SystemInformation]::VirtualScreen
   $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
-  $bmp.Save("$run/show.png")
+  $bmp.Save("$run/show-$showId.png")
   Stop-App $p
-  Write-Output "saved $run/show.png"
+  Write-Output "saved $run/show-$showId.png"
   exit 0
 }
 
@@ -300,6 +306,19 @@ if ($Mode -eq "everyday") {
   $fails = @($res | Where-Object { $_ -match "UI FAIL" }).Count; $passes = @($res | Where-Object { $_ -match "UI PASS" }).Count
   Stop-App $p
   Write-Output ("everyday: {0} checks passed, {1} failed" -f $passes, $fails)
+  if ($fails -gt 0 -or $passes -eq 0) { exit 1 }
+}
+
+if ($Mode -eq "files" -or $Mode -eq "layout") {
+  $env:OK_AUTOTEST = if ($Mode -eq "layout") { "p4-layout" } else { "p4-files" }; Remove-Item Env:OK_NOPOPUP -ErrorAction SilentlyContinue
+  $p, $sw = Start-App
+  $deadline = (Get-Date).AddSeconds(400)
+  while ((Get-Date) -lt $deadline -and -not $p.HasExited) { if ((Test-Path $log) -and (Select-String -Path $log -Pattern "P4-DONE" -Quiet)) { break }; Start-Sleep -Milliseconds 400 }
+  $res = Get-Content $log | Where-Object { $_ -match "\] UI (PASS|FAIL)" -or $_ -match "P4 " }
+  $res | ForEach-Object { $_.Trim() }
+  $fails = @($res | Where-Object { $_ -match "UI FAIL" }).Count; $passes = @($res | Where-Object { $_ -match "UI PASS" }).Count
+  Stop-App $p
+  Write-Output ("files: {0} checks passed, {1} failed" -f $passes, $fails)
   if ($fails -gt 0 -or $passes -eq 0) { exit 1 }
 }
 

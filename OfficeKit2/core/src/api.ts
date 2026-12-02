@@ -6,6 +6,8 @@ export type Manifest = {
   id: string;
   name: string;
   version: string;
+  /** Optional heading the tool is filed under in the sidebar and on Home */
+  group?: string;
   contributes: {
     pages: { id: string; title: string; entry: string }[];
     commands: { id: string; title: string; prefix?: string; entry?: string }[];

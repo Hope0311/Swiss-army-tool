@@ -5,6 +5,7 @@
   "api": 1,
   "author": "Ivan",
   "description": "Your people, found instantly: copy an email or phone number, or start an email, in a keystroke. Ctrl+Alt+C from anywhere.",
+  "group": "Look up",
   "icon": "icon.svg",
   "permissions": [
     "clipboard",

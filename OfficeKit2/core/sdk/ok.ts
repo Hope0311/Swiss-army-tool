@@ -158,6 +158,11 @@ const ok = {
     },
     saveAs: (opts: { defaultName?: string; filters?: FileFilter[] }, data: string | Bytes | ArrayBuffer) =>
       call<{ saved: boolean; name?: string }>("files.saveAs", { opts, data: encodeData(data) }),
+    /** Ask the person for a folder to save results into. `null` if they cancel. The folder can only be saved into, never read. */
+    pickFolder: () => call<{ handle: string; name: string } | null>("files.pickFolder"),
+    /** Save into a folder from `pickFolder`. Never replaces a file: a clash becomes `name (2).ext`. Returns the name it got. */
+    saveInto: (folder: string, name: string, data: string | Bytes | ArrayBuffer) =>
+      call<{ name: string }>("files.saveInto", { handle: folder, name, data: encodeData(data) }),
   },
   settings: {
     get: <T = any>(key: string) => call<T>("settings.get", { key }),

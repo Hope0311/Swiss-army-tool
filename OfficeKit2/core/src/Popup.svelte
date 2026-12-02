@@ -88,10 +88,12 @@
 
 {#if mode === "search"}
   <div class="box">
-    <input bind:this={input} bind:value={q} oninput={() => run(q)} onkeydown={key} placeholder="Search tools, commands and items…" spellcheck="false" />
-    <ul>
+    <input role="combobox" aria-expanded="true" aria-controls="hits" aria-activedescendant={hits[sel] ? "hit-" + sel : undefined} aria-label="Search" bind:this={input} bind:value={q} oninput={() => run(q)} onkeydown={key} placeholder="Search tools, commands and items…" spellcheck="false" />
+    <ul id="hits" role="listbox" aria-label="Results">
       {#each hits as h, i (h.kind + (h.module ?? "") + h.id)}
-        <li class:sel={i === sel} onmousemove={() => (sel = i)} onclick={() => choose(h)} onkeydown={() => {}} role="option" aria-selected={i === sel}>
+        <!-- Keyboard use goes through the search box above (arrow keys + Enter, announced with aria-activedescendant), so the rows need no key handler of their own. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <li id={"hit-" + i} class:sel={i === sel} onmousemove={() => (sel = i)} onclick={() => choose(h)} role="option" aria-selected={i === sel}>
           <span class="t">{h.title}</span>
           <span class="s">{h.subtitle}</span>
         </li>
@@ -141,7 +143,7 @@
   }
   .s {
     color: var(--dim);
-    font-size: 12px;
+    font-size: 13px;
     white-space: nowrap;
     align-self: center;
   }

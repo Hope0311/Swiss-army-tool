@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "../../_shared/Icon.svelte";
   import { onMount, tick } from "svelte";
   import { fuzzyLower, highlight, fmtWhen } from "./lib/util";
   import { renderMarkdown } from "./lib/markdown";
@@ -14,6 +15,12 @@
   let selected = $state<string | null>(null); // file name; null = a new note that has no file yet
   let text = $state("");
   let preview = $state(false);
+  /** The list line under a title: the rest of the note, without the title it repeats or Markdown symbols. */
+  function snip(n: { title: string; preview: string }): string {
+    let p = n.preview.replace(/^#{1,6}\s*/, "");
+    if (p.startsWith(n.title)) p = p.slice(n.title.length);
+    return p.replace(/[#*_`>]+/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
+  }
   let saved = $state(true);
   let composing = $state(false);
   let loaded = $state(false);
@@ -269,7 +276,7 @@
     <h1>Notes</h1>
     <span class="badge" id="count">{liveCount}</span>
     <div class="right row">
-      <button class="chip" class:on={showTrash} onclick={() => (showTrash = !showTrash)}>🗑 Trash ({trashCount})</button>
+      <button class="chip" class:on={showTrash} onclick={() => (showTrash = !showTrash)}><Icon name="trash" size={14} /> Trash ({trashCount})</button>
       <button class="primary" id="new" onclick={newNote}>＋ New note <kbd>N</kbd></button>
     </div>
   </div>
@@ -281,11 +288,11 @@
         {#each shown as n (n.file)}
           <li class="note" class:selected={selected === n.file} onclick={() => open(n.file)} onkeydown={(e) => e.key === "Enter" && open(n.file)} role="option" aria-selected={selected === n.file} tabindex="0">
             <div class="grow">
-              <div class="row"><strong class="ellipsis">{@html highlight(n.title, query)}</strong>{#if pinnedSet.has(n.file)}<span title="Pinned">📌</span>{/if}</div>
-              <div class="muted small ellipsis">{fmtWhen(n.mtime)}, {n.preview.slice(0, 60)}</div>
+              <div class="row"><strong class="ellipsis">{@html highlight(n.title, query)}</strong>{#if pinnedSet.has(n.file)}<span title="Pinned" role="img" aria-label="Pinned"><Icon name="pin" size={13} /></span>{/if}</div>
+              <div class="muted small ellipsis">{fmtWhen(n.mtime)}{snip(n) ? " · " + snip(n) : ""}</div>
             </div>
             {#if showTrash}
-              <button class="icon ghost" title="Restore" onclick={(e) => { e.stopPropagation(); restore(n.file); }}>↩</button>
+              <button class="icon ghost" title="Restore" aria-label="Restore note" onclick={(e) => { e.stopPropagation(); restore(n.file); }}><Icon name="undo" /></button>
             {/if}
           </li>
         {/each}
@@ -310,10 +317,10 @@
         <div class="row">
           <span class="muted small" id="status">{saved ? "Saved" : "Saving…"}{current ? `, ${fmtWhen(current.mtime)}` : ""}</span>
           <div class="right row">
-            <button class="chip" class:on={preview} onclick={() => (preview = !preview)}>👁 Preview</button>
+            <button class="chip" class:on={preview} onclick={() => (preview = !preview)}><Icon name="eye" size={14} /> Preview</button>
             {#if selected}
-              <button class="icon ghost" title={pinnedSet.has(selected) ? "Unpin" : "Pin to the top"} onclick={() => selected && togglePin(selected)}>{pinnedSet.has(selected) ? "📌" : "📍"}</button>
-              {#if !current?.trashed}<button class="icon ghost danger" title="Move to trash" onclick={() => selected && trash(selected)}>🗑</button>{/if}
+              <button class="icon ghost" title={pinnedSet.has(selected) ? "Unpin" : "Pin to the top"} onclick={() => selected && togglePin(selected)} aria-label={pinnedSet.has(selected) ? "Unpin" : "Pin to the top"} aria-pressed={pinnedSet.has(selected)}><Icon name={pinnedSet.has(selected) ? "pin" : "pin-off"} /></button>
+              {#if !current?.trashed}<button class="icon ghost danger" title="Move to trash" aria-label="Move to trash" onclick={() => selected && trash(selected)}><Icon name="trash" /></button>{/if}
             {/if}
           </div>
         </div>

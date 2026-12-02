@@ -21,7 +21,7 @@ pub fn permission_text(p: &str) -> &'static str {
         "clipboard" => "Read and copy text on your clipboard",
         "search" => "Add its own items to Quick Search",
         "files:pick" => "Ask you to choose files, then read the ones you choose",
-        "files:save" => "Ask you where to save a file, then save it there",
+        "files:save" => "Ask you where to save files (or which folder to save them in), then save them there",
         "notify" => "Show Windows notifications",
         "schedule" => "Show reminders and alerts at times it sets, even when OfficeKit is in the background",
         "email" => "Start an email in your email app",
@@ -136,6 +136,9 @@ pub struct Manifest {
     pub author: String,
     #[serde(default)]
     pub description: String,
+    /// Optional heading the sidebar and Home file this tool under (for example "Capture"). Tools with no group are listed together.
+    #[serde(default)]
+    pub group: String,
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
@@ -227,6 +230,9 @@ pub fn validate(m: &Manifest, folder_name: &str, dir: &Path, check_files: bool) 
     }
     if m.author.len() > 80 || m.description.len() > 300 {
         return Err("The author (80 characters) or description (300 characters) is too long.".into());
+    }
+    if m.group.chars().count() > 30 || m.group.chars().any(|c| c.is_control()) {
+        return Err("The group (up to 30 characters, plain text) is not valid.".into());
     }
     let mut seen = HashSet::new();
     for p in &m.permissions {
@@ -557,6 +563,21 @@ mod tests {
           {"key":"style","label":"S","type":"choice","options":["plain","fancy"],"default":"plain"}]}}"#;
         let m: Manifest = serde_json::from_str(t).unwrap();
         assert!(validate(&m, "sample", Path::new("."), false).is_ok());
+    }
+
+    #[test]
+    fn group_is_optional_and_checked() {
+        let mut m = base();
+        assert_eq!(m.group, "");
+        m.group = "Capture".into();
+        assert!(check(&m).is_ok());
+        m.group = "x".repeat(31);
+        assert!(check(&m).unwrap_err().contains("group"));
+        m.group = "bad
+name".into();
+        assert!(check(&m).is_err());
+        let parsed: Manifest = serde_json::from_str(r#"{"id":"demo","name":"D","version":"1.0.0","api":1,"group":"Files"}"#).unwrap();
+        assert_eq!(parsed.group, "Files");
     }
 
     #[test]

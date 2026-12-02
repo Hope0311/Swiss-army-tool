@@ -137,10 +137,3 @@ export function parseReminder(input: string, now: Date = new Date()): ParsedRemi
   }
   return { text: cleanText(text), due, day: startOfDay(due) };
 }
-
-/** Human readable preview of the understood time, e.g. "Tue 17 Nov, 09:00". */
-export function describeDue(d: Date): string {
-  return d.toLocaleString("en-GB", {
-    weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false,
-  });
-}

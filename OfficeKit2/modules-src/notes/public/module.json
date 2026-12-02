@@ -5,6 +5,7 @@
   "api": 1,
   "author": "Ivan",
   "description": "Quick notes in plain Markdown files. Ctrl+Alt+N from anywhere, or type “n …” in Quick Search.",
+  "group": "Capture",
   "icon": "icon.svg",
   "permissions": [
     "search"

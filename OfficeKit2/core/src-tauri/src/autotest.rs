@@ -519,6 +519,16 @@ pub fn start(app: AppHandle) {
             stage("done", 300);
             return;
         }
+        if scenario == "p4-layout" {
+            crate::autotest4::layout_scenario(&app, &core);
+            stage("done", 300);
+            return;
+        }
+        if scenario == "p4-files" {
+            crate::autotest4::files_scenario(&app, &core);
+            stage("done", 300);
+            return;
+        }
         if scenario == "p3-click" {
             crate::autotest3::click(&app, &core);
             stage("done", 300);

@@ -1,0 +1,6 @@
+# installed packages: restored by `npm install`, never tracked
+node_modules/
+
+# output of the automated checks and the Rust build
+test-run/
+target/

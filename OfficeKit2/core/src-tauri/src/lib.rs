@@ -1,7 +1,12 @@
 //! OfficeKit 2.0 core: a small app that every tool (module) plugs into.
 
+// the in-app test harness only exists in test builds (cargo build --features autotest); see scripts/measure.ps1
+#[cfg(feature = "autotest")]
 mod autotest;
+#[cfg(feature = "autotest")]
 mod autotest3;
+#[cfg(feature = "autotest")]
+mod autotest4;
 mod calls;
 mod check;
 mod commands;
@@ -105,7 +110,9 @@ pub fn run() {
             core.log(&format!("ROOT {} portable={}", core.root.display(), core.portable));
             let ms = core.rescan();
             core.log(&format!("startup scan: {} modules in {ms:.3} ms", lock(&core.mods).len()));
-            store::daily_backup(&root);
+            // the daily backup copies all module data: keep it off the start-up path
+            let r0 = root.clone();
+            std::thread::spawn(move || store::daily_backup(&r0));
             windows::create_main(&handle)?;
             windows::create_tray(&handle)?;
             hotkeys::apply(&handle);
@@ -142,6 +149,7 @@ pub fn run() {
                 std::thread::sleep(Duration::from_secs(3600));
                 store::daily_backup(&r2);
             });
+            #[cfg(feature = "autotest")]
             if core.autotest {
                 autotest::start(handle.clone());
             }

@@ -95,6 +95,15 @@ declare const ok: {
             saved: boolean;
             name?: string;
         }>;
+        /** Ask the person for a folder to save results into. `null` if they cancel. The folder can only be saved into, never read. */
+        pickFolder: () => Promise<{
+            handle: string;
+            name: string;
+        } | null>;
+        /** Save into a folder from `pickFolder`. Never replaces a file: a clash becomes `name (2).ext`. Returns the name it got. */
+        saveInto: (folder: string, name: string, data: string | Bytes | ArrayBuffer) => Promise<{
+            name: string;
+        }>;
     };
     settings: {
         get: <T = any>(key: string) => Promise<T>;
@@ -106,11 +115,13 @@ declare const ok: {
         writeHtml: (html: string, text: string) => Promise<void>;
     };
     search: {
+        /** `popup`: the id of one of your pop-ups to open (instead of your main page) when the item is chosen. */
         publish: (items: {
             id: string;
             title: string;
             subtitle?: string;
             keywords?: string[];
+            popup?: string;
         }[]) => Promise<number>;
     };
     notify: (title: string, body?: string) => Promise<void>;

@@ -178,18 +178,35 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Copy core.json and every module's data into Backups/<date>, once per day; keep the newest 7.
+/// A folder name OfficeKit gives its own backups: `YYYY-MM-DD`.
+fn is_backup_name(n: &str) -> bool {
+    n.len() == 10 && n.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() })
+}
+
 pub fn daily_backup(root: &Path) {
     let dest = root.join("Backups").join(today_string());
     if dest.exists() || !root.join("core.json").exists() && !root.join("data").exists() {
         return;
     }
-    let _ = fs::create_dir_all(&dest);
-    let _ = fs::copy(root.join("core.json"), dest.join("core.json"));
-    if root.join("data").is_dir() {
-        let _ = copy_dir(&root.join("data"), &dest.join("data"));
+    // copy into a work folder and rename it only when everything copied, so a failed copy is never mistaken for the day's backup
+    let partial = root.join("Backups").join(format!("{}.partial", today_string()));
+    let _ = fs::remove_dir_all(&partial);
+    if fs::create_dir_all(&partial).is_err() {
+        return;
+    }
+    let mut complete = true;
+    if root.join("core.json").exists() && fs::copy(root.join("core.json"), partial.join("core.json")).is_err() {
+        complete = false;
+    }
+    if root.join("data").is_dir() && copy_dir(&root.join("data"), &partial.join("data")).is_err() {
+        complete = false;
+    }
+    if !complete || fs::rename(&partial, &dest).is_err() {
+        let _ = fs::remove_dir_all(&partial);
+        return;
     }
     if let Ok(rd) = fs::read_dir(root.join("Backups")) {
-        let mut names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        let mut names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| is_backup_name(n)).collect();
         names.sort();
         while names.len() > 7 {
             let old = names.remove(0);
@@ -476,6 +493,44 @@ mod tests {
         daily_backup(&d);
         assert!(d.join("Backups").join(today_string()).join("data/a/store.json").exists());
         assert!(fs::read_dir(d.join("Backups")).unwrap().count() <= 7);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // quality/ regression tests (Quality Playbook): BUG-001 and BUG-002
+
+    #[test]
+    fn backup_pruning_keeps_folders_that_are_not_dated_backups() {
+        let d = tmp("backup-keep");
+        fs::write(d.join("core.json"), "{}").unwrap();
+        fs::create_dir_all(d.join("Backups/0-before-upgrade")).unwrap();
+        fs::write(d.join("Backups/0-before-upgrade/notes.txt"), "mine").unwrap();
+        for i in 0..8 {
+            fs::create_dir_all(d.join(format!("Backups/2000-01-0{}", i + 1))).unwrap();
+        }
+        daily_backup(&d);
+        assert!(d.join("Backups/0-before-upgrade/notes.txt").exists(), "rotation deleted a folder OfficeKit did not create");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_backup_is_retried_and_not_left_looking_complete() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tmp("backup-partial");
+        fs::write(d.join("core.json"), "{}").unwrap();
+        fs::create_dir_all(d.join("data/a")).unwrap();
+        fs::write(d.join("data/a/store.json"), "{}").unwrap();
+        fs::create_dir_all(d.join("data/b")).unwrap();
+        fs::write(d.join("data/b/locked.json"), "{}").unwrap();
+        // another program has the file open exclusively, so copying it fails
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(d.join("data/b/locked.json")).unwrap();
+        daily_backup(&d);
+        let today = d.join("Backups").join(today_string());
+        let looks_done = today.exists();
+        drop(lock);
+        // the lock is gone: the next call must produce the complete backup
+        daily_backup(&d);
+        assert!(today.join("data/b/locked.json").exists(), "after a failed copy the day's backup stayed incomplete (folder existed: {looks_done})");
         let _ = fs::remove_dir_all(&d);
     }
 }

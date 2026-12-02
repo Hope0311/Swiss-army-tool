@@ -114,7 +114,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 13px;
     color: var(--dim);
   }
   .who {
@@ -165,7 +165,7 @@
     font-size: 12.5px;
   }
   .primary {
-    background: var(--primary);
+    background: var(--primary-fill);
     color: var(--primary-text);
     border-color: var(--primary);
   }
@@ -174,7 +174,7 @@
   }
   .err {
     color: var(--danger);
-    font-size: 12px;
+    font-size: 13px;
     padding: 0 6px;
   }
 </style>

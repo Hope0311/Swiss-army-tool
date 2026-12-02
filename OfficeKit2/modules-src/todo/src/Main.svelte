@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "../../_shared/Icon.svelte";
   import { onMount, tick } from "svelte";
   import { errMsg } from "../../_shared/data";
   import { fmtWhen } from "../../_shared/util";
@@ -235,12 +236,12 @@
           >
             <div class="row line">
               <input type="checkbox" checked={t.done} onchange={() => tick1(t)} aria-label={t.done ? "Mark not done" : "Mark done"} />
-              <button class="ghost icon star" class:on={t.star} title="Important" aria-label="Important" onclick={() => star(t)}>{t.star ? "★" : "☆"}</button>
+              <button class="ghost icon star" class:on={t.star} title="Important" aria-label="Important" aria-pressed={t.star} onclick={() => star(t)}><Icon name={t.star ? "star-fill" : "star"} /></button>
               <span class="grow title" ondblclick={() => (editing = editing === t.id ? null : t.id)} role="presentation">{t.title}</span>
               {#if t.due}<span class="badge" class:danger={isOverdue(t, now)}>{dueLabel(t, now)}</span>{/if}
-              {#if t.remind && !t.done}<span class="badge" title="You'll get an alert">🔔</span>{/if}
-              <button class="ghost icon" title="Edit (Enter)" aria-label="Edit" onclick={() => (editing = editing === t.id ? null : t.id)}>✎</button>
-              <button class="ghost icon" title="Delete" aria-label="Delete" onclick={() => (confirming = t.id)}>🗑</button>
+              {#if t.remind && !t.done}<span class="badge" title="You'll get an alert" role="img" aria-label="You'll get an alert"><Icon name="bell" size={13} /></span>{/if}
+              <button class="ghost icon" title="Edit (Enter)" aria-label="Edit" onclick={() => (editing = editing === t.id ? null : t.id)}><Icon name="edit" /></button>
+              <button class="ghost icon" title="Delete" aria-label="Delete" onclick={() => (confirming = t.id)}><Icon name="trash" /></button>
             </div>
             {#if confirming === t.id}
               <div class="row confirm">

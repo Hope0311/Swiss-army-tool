@@ -45,7 +45,7 @@ pub fn required_permission(method: &str) -> Option<Option<&'static str>> {
         "os.email" => Some("email"),
         "search.publish" => Some("search"),
         "files.pick" | "files.readPicked" => Some("files:pick"),
-        "files.saveAs" => Some("files:save"),
+        "files.saveAs" | "files.pickFolder" | "files.saveInto" => Some("files:save"),
         "notify" => Some("notify"),
         _ => return None,
     })
@@ -126,6 +126,46 @@ fn read_limited(p: &std::path::Path) -> CallRes<Vec<u8>> {
         return Err(cerr("too-big", "That file is too large (the limit is 100 MB)."));
     }
     fs::read(p).map_err(|e| cerr("io", format!("Couldn't read the file: {e}")))
+}
+
+/// A file name that is safe to create inside a folder the person chose: one plain name, never a path, a device
+/// or a program that Windows would run.
+pub fn save_name_ok(name: &str) -> bool {
+    const BAD_EXT: [&str; 22] = [
+        "exe", "com", "bat", "cmd", "scr", "msi", "msp", "dll", "lnk", "pif", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "cpl", "reg", "jar",
+    ];
+    if name.is_empty() || name.chars().count() > 150 || name == "." || name == ".." || name.ends_with('.') || name.ends_with(' ') || name.starts_with(' ') {
+        return false;
+    }
+    if name.chars().any(|c| c.is_control() || r#"/\:*?"<>|"#.contains(c)) {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or("").to_ascii_lowercase();
+    if ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"].contains(&stem.as_str()) {
+        return false;
+    }
+    // every dot-separated part after the first counts as a possible extension ("a.exe.txt" is fine, "a.txt.exe" is not)
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    !(name.contains('.') && BAD_EXT.contains(&ext.as_str()))
+}
+
+/// `name`, or `name (2)`, `name (3)` … so a file that is already there is never replaced.
+fn unique_in(dir: &std::path::Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if fs::symlink_metadata(&first).is_err() {
+        return first;
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    for n in 2..10_000 {
+        let p = dir.join(format!("{stem} ({n}){ext}"));
+        if fs::symlink_metadata(&p).is_err() {
+            return p;
+        }
+    }
+    first
 }
 
 fn dialog_filters(args: &Value) -> Vec<(String, Vec<String>)> {
@@ -425,6 +465,43 @@ fn run(app: &AppHandle, core: &Core, label: &str, m: &Manifest, method: &str, ar
                 }
             }
         }
+        // ---- a folder the person chose, to save results into (never read from, never listed)
+        "files.pickFolder" => {
+            let mut d = app.dialog().file();
+            if let Some(w) = app.get_window("main") {
+                d = d.set_parent(&w);
+            }
+            match d.blocking_pick_folder().and_then(|f| f.into_path().ok()) {
+                None => Ok(Value::Null),
+                Some(p) => {
+                    let mut raw = [0u8; 16];
+                    rand::thread_rng().fill_bytes(&mut raw);
+                    let handle: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string());
+                    lock(&core.picks).insert(handle.clone(), (id.to_string(), p));
+                    Ok(json!({ "handle": handle, "name": name }))
+                }
+            }
+        }
+        "files.saveInto" => {
+            let h = str_arg(args, "handle")?;
+            let dir = lock(&core.picks).get(h).filter(|(owner, _)| owner == id).map(|(_, p)| p.clone());
+            let dir = dir.ok_or_else(|| cerr("bad-handle", "That folder isn't valid any more. Ask the user to choose the folder again."))?;
+            let name = str_arg(args, "name")?;
+            if !save_name_ok(name) {
+                return Err(cerr("bad-path", "That file name isn't allowed. Use a plain name like “report.pdf” (no folders, no program files)."));
+            }
+            let bytes = decode_data(args)?;
+            if bytes.len() as u64 > MAX_FILE_BYTES {
+                return Err(cerr("too-big", "That file is too large (the limit is 100 MB)."));
+            }
+            if !dir.is_dir() {
+                return Err(cerr("not-found", "The folder you chose isn't there any more."));
+            }
+            let target = unique_in(&dir, name);
+            store::atomic_write(&target, &bytes).map_err(|e| cerr("io", format!("Couldn't save the file: {e}")))?;
+            Ok(json!({ "name": target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() }))
+        }
         "notify" => {
             let title = str_arg(args, "title")?.to_string();
             let body = args.get("body").and_then(|b| b.as_str()).unwrap_or("").to_string();
@@ -496,6 +573,8 @@ mod tests {
         assert_eq!(required_permission("search.publish"), Some(Some("search")));
         assert_eq!(required_permission("files.pick"), Some(Some("files:pick")));
         assert_eq!(required_permission("files.saveAs"), Some(Some("files:save")));
+        assert_eq!(required_permission("files.pickFolder"), Some(Some("files:save")));
+        assert_eq!(required_permission("files.saveInto"), Some(Some("files:save")));
         assert_eq!(required_permission("notify"), Some(Some("notify")));
         assert_eq!(required_permission("storage.get"), Some(None));
         assert_eq!(required_permission("files.move"), Some(None));
@@ -528,6 +607,35 @@ mod tests {
         assert!(!core.permission_ok(&m, "files:save"));
         // not declared, not approved
         assert!(!core.permission_ok(&m, "search"));
+    }
+
+    #[test]
+    fn save_names_are_plain_and_never_programs() {
+        for ok in ["report.pdf", "scan (2).png", "a.exe.txt", "no-extension", "ünï.jpg", ".hidden"] {
+            assert!(save_name_ok(ok), "{ok}");
+        }
+        for bad in [
+            "", ".", "..", "a/b.pdf", r"a\b.pdf", r"..\x.pdf", "C:x.pdf", "a:b", "x.exe", "X.EXE", "run.bat", "a.txt.cmd", "a.lnk", "a.ps1", "con.txt", "NUL", "lpt1.pdf",
+            "name.", "name ", " name", "a\nb.pdf", "a*b", "a?b", "a<b", "a|b", "a\"b",
+        ] {
+            assert!(!save_name_ok(bad), "{bad:?}");
+        }
+        assert!(!save_name_ok(&"a".repeat(151)));
+    }
+
+    #[test]
+    fn save_into_never_replaces_a_file() {
+        let dir = std::env::temp_dir().join(format!("ok2-saveinto-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(unique_in(&dir, "a.png"), dir.join("a.png"));
+        fs::write(dir.join("a.png"), b"1").unwrap();
+        assert_eq!(unique_in(&dir, "a.png"), dir.join("a (2).png"));
+        fs::write(dir.join("a (2).png"), b"2").unwrap();
+        assert_eq!(unique_in(&dir, "a.png"), dir.join("a (3).png"));
+        fs::write(dir.join("plain"), b"1").unwrap();
+        assert_eq!(unique_in(&dir, "plain"), dir.join("plain (2)"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

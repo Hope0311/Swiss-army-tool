@@ -253,7 +253,7 @@
   }
   .sep {
     margin: 14px 10px 4px;
-    font-size: 11px;
+    font-size: 12px;
     text-transform: uppercase;
     letter-spacing: 0.6px;
     color: var(--dim);
@@ -359,7 +359,7 @@
     margin-left: auto;
   }
   .badge {
-    font-size: 11px;
+    font-size: 12px;
     padding: 1px 8px;
     border-radius: 99px;
     border: 1px solid var(--line);

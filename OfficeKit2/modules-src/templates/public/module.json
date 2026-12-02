@@ -5,6 +5,7 @@
   "api": 1,
   "author": "Ivan",
   "description": "Reply templates with blanks you fill in, copied with formatting so Outlook keeps it. Ctrl+Alt+T from anywhere.",
+  "group": "Look up",
   "icon": "icon.svg",
   "permissions": [
     "clipboard",

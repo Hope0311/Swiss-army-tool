@@ -98,6 +98,8 @@ fn build_view(app: &AppHandle, label: &str, module: &str, entry: &str, parent: &
     let prefix = format!("/{module}/");
     let (a1, a2, a3, l1, l2, l3) = (app.clone(), app.clone(), app.clone(), label.to_string(), label.to_string(), label.to_string());
     let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
+        // let the page itself receive dropped files (it gets the file contents, never the path)
+        .disable_drag_drop_handler()
         // locked to its own origin and folder: no navigating away, no new windows, no downloads
         .on_navigation(move |u| {
             let ok = u.scheme() == "http" && u.host_str() == Some(MOD_HOST) && u.path().starts_with(&prefix);
@@ -541,10 +543,28 @@ pub fn ensure_popup(app: &AppHandle) -> Result<(), String> {
     let handle = app.clone();
     w.on_window_event(move |e| {
         if let WindowEvent::Focused(false) = e {
+            // Right after showing, Windows reports a spurious focus loss (focus moving to the child webview, or the
+            // hotkey's modifier keys still being held); ignore it so the pop-up doesn't vanish immediately.
+            if popup_shown_at().lock().map(|t| t.elapsed() < POPUP_BLUR_GRACE).unwrap_or(false) {
+                return;
+            }
             hide_popup(&handle);
         }
     });
     Ok(())
+}
+
+const POPUP_BLUR_GRACE: Duration = Duration::from_millis(600);
+
+fn popup_shown_at() -> &'static std::sync::Mutex<Instant> {
+    static T: std::sync::OnceLock<std::sync::Mutex<Instant>> = std::sync::OnceLock::new();
+    T.get_or_init(|| std::sync::Mutex::new(Instant::now() - Duration::from_secs(60)))
+}
+
+fn mark_popup_shown() {
+    if let Ok(mut t) = popup_shown_at().lock() {
+        *t = Instant::now();
+    }
 }
 
 fn place_popup(app: &AppHandle, w: f64, h: f64) {
@@ -602,6 +622,7 @@ pub fn show_search(app: &AppHandle) {
     lock(&app.state::<Core>().host).popup_mode = "search".into();
     place_popup(app, 680.0, 420.0);
     let _ = app.emit_to("popup", "popup-open", json!({ "mode": "search" }));
+    mark_popup_shown();
     if let Some(w) = app.get_window("popup") {
         let _ = w.show();
         let _ = w.set_focus();
@@ -638,6 +659,7 @@ pub fn show_module_popup(app: &AppHandle, module: &str, popup: &str) -> Result<(
         let _ = wv.show();
     }
     let _ = app.emit_to("popup", "popup-open", json!({ "mode": "module", "label": label }));
+    mark_popup_shown();
     if let Some(win) = app.get_window("popup") {
         let _ = win.show();
         let _ = win.set_focus();

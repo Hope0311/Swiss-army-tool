@@ -23,15 +23,17 @@ export async function readJson<T>(path: string, fallback: T): Promise<T> {
   }
   try {
     const v = JSON.parse(text);
-    return v && typeof v === "object" ? (v as T) : fallback;
+    if (v && typeof v === "object") return v as T;
   } catch {
-    try {
-      await ok.files.move(path, `${path}.broken-${Date.now()}`);
-    } catch {
-      /* keep going with the fallback */
-    }
-    return fallback;
+    /* not JSON at all: kept below */
   }
+  // unreadable as data (not JSON, or JSON that is not an object such as null): keep it, never overwrite it
+  try {
+    await ok.files.move(path, `${path}.broken-${Date.now()}`);
+  } catch {
+    /* keep going with the fallback */
+  }
+  return fallback;
 }
 
 export function writeJson(path: string, data: unknown) {

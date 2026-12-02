@@ -40,20 +40,4 @@ Binarize converts colour images to pure black & white (1-bit look) using a thres
 
 ---
 
-## Part B — Keep it one app, but keep tools from clashing
 
-Decision for now: **everything compiles into one .exe**, built in as a normal tab like the rest. No runtime plugin/module-loader system — that's deferred until the app is actually heavy enough to need it.
-
-What's still worth doing now, because it costs almost nothing and prevents future headaches when you do add more tools:
-
-### Give every module its own namespace
-- Its own **settings file**: `settings/<module-id>.json` (e.g. `settings/images.json`, covering both Convert and Binarize as sub-keys) — never one shared settings blob across unrelated modules. A bug or change in one module's settings can't corrupt another's.
-- Its own **data subfolder** if it stores user files: `Documents\OfficeKit\<module-id>\`.
-- Within a module, keep each mode's settings under its own key (as above) so Convert and Binarize don't overwrite each other's last-used values.
-- This is just a file-organisation convention inside the single app — no extra infrastructure, no manifest system, no loader. It's the cheap 80% of the earlier module-safety idea without building the harder 20%.
-
-### Updating people's copies
-Since it's one .exe: sending someone a new version is still just "replace the .exe with this one." Because the data folder format stays the same (plain JSON/Markdown files, one per tool), their notes, contacts, templates and settings are untouched by the swap — nothing to migrate unless a specific tool's data shape changes, which will be rare.
-
-### If this ever does get heavy
-If the app grows to the point where recompiling for every small addition becomes painful, the drop-in module-loader approach (a `modules.json` registry + modules folder scanned at startup) is still there as the next step — but it's not needed yet, and building it now would be solving a problem you don't have.

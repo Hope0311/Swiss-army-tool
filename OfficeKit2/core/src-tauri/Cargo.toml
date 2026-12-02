@@ -41,3 +41,7 @@ codegen-units = 16
 opt-level = 1
 strip = false
 panic = "unwind"
+
+[features]
+# test hooks (OK_AUTOTEST and the autotest*.rs harness) only exist when built with: cargo build --features autotest
+autotest = []

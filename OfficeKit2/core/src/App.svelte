@@ -19,6 +19,33 @@
 
   const modal = $derived(prompt !== null || stuck.length > 0);
 
+  // Tools are filed under the heading their own manifest names (`group`). Nothing is built in: tools without one are listed together,
+  // and when no tool names a group at all the list is flat, with no headings.
+  const groups = $derived.by(() => {
+    const mods = (st?.modules ?? []).filter((m) => m.manifest);
+    const by = new Map<string, Mod[]>();
+    for (const m of mods) {
+      const g = m.manifest!.group?.trim() ?? "";
+      by.set(g, [...(by.get(g) ?? []), m]);
+    }
+    const named = [...by.keys()].filter((g) => g !== "").sort((x, y) => x.localeCompare(y));
+    const out = named.map((g) => ({ label: g, mods: by.get(g)! }));
+    const plain = by.get("") ?? [];
+    if (plain.length) out.push({ label: named.length ? "Other" : "", mods: plain });
+    return out;
+  });
+  const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+  /** The first sentence of a tool's description, without the shortcut hints that follow it. */
+  const blurb = (m: Mod) => (m.description.split(/(?<=[.!?])\s/)[0] || m.description).replace(/\.$/, "");
+  const keysOf = (id: string) => (st?.hotkeys ?? []).filter((h) => h.key.startsWith(id + ":") && !h.error).map((h) => h.accel);
+  const searchKey = $derived((st?.hotkeys ?? []).find((h) => h.module === "OfficeKit")?.accel ?? "Ctrl+Alt+Space");
+
+  async function goHome() {
+    view = "home";
+    activeId = null;
+    await invoke("module_hide_all");
+  }
+
   async function refresh() {
     st = await coreState();
     document.documentElement.dataset.theme = st.theme;
@@ -149,25 +176,34 @@
 
 <div class="shell">
   <nav>
-    <div class="brand">OfficeKit</div>
+    <button class="brand" class:on={view === "home"} onclick={goHome} aria-label="OfficeKit home">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true">
+        <path d="M6 13V6M12 13V3M18 13V8" stroke-width="3" />
+        <rect x="2.5" y="14" width="19" height="7" rx="2.2" fill="currentColor" stroke="none" />
+      </svg>
+      <span>OfficeKit</span>
+    </button>
     <div class="items">
       {#if st}
-        {#each st.modules as m (m.id)}
-          {#if m.manifest}
-            {#each m.manifest.contributes.pages as p, i (p.id)}
-              <button
-                class="item"
-                class:on={view === "module" && activeId === m.id && (activePage === p.id || i === 0)}
-                class:off={m.status === "off"}
-                onclick={() => openModule(m, p.id)}
-              >
-                <ModIcon data={m.iconData} />
-                <span class="label">{m.manifest.contributes.pages.length > 1 ? p.title : m.name}</span>
-                {#if i === 0 && st.badges?.[m.id]}<span class="count" title="Needs your attention">{st.badges[m.id]}</span>{/if}
-                {#if m.status === "off"}<small>off</small>{:else}<span class="dot" class:live={m.status === "on"} class:bad={m.status === "unresponsive"}></span>{/if}
-              </button>
+        {#each groups as g (g.label)}
+          <div class="group" role="group" aria-label={g.label || "Tools"}>
+            {#if g.label}<div class="glabel">{g.label}</div>{/if}
+            {#each g.mods as m (m.id)}
+              {#each m.manifest!.contributes.pages as p, i (p.id)}
+                <button
+                  class="item"
+                  class:on={view === "module" && activeId === m.id && (activePage === p.id || i === 0)}
+                  class:off={m.status === "off"}
+                  onclick={() => openModule(m, p.id)}
+                >
+                  <ModIcon data={m.iconData} />
+                  <span class="label">{m.manifest!.contributes.pages.length > 1 ? p.title : m.name}</span>
+                  {#if i === 0 && st.badges?.[m.id]}<span class="count" title="Needs your attention">{st.badges[m.id]}</span>{/if}
+                  {#if m.status === "off"}<small>off</small>{:else if m.status === "unresponsive"}<span class="dot bad" role="img" title="Not responding" aria-label="Not responding"></span>{/if}
+                </button>
+              {/each}
             {/each}
-          {/if}
+          </div>
         {/each}
         {#if st.modules.length === 0}<p class="none">No modules yet. Put a module folder in the modules folder, then open Settings.</p>{/if}
       {/if}
@@ -180,8 +216,32 @@
       <Settings {st} {refresh} initialModule={settingsModule} />
     {:else if view === "home"}
       <div class="home">
-        <h1>Welcome to OfficeKit</h1>
-        <p>Pick a tool on the left, or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> to search.</p>
+        <header>
+          <div class="eyebrow">{today}</div>
+          <h1>OfficeKit</h1>
+          <p class="lede">Works offline. Everything is kept as plain files on this computer.</p>
+          <p class="searchhint">
+            <span class="keys">{#each searchKey.split("+") as k}<kbd>{k}</kbd>{/each}</span>
+            <span><b>Quick Search</b> from any program: finds notes, contacts, templates and tasks. Try <code>t 10</code> for a timer or <code>r 3pm call Ahmad</code> for a reminder.</span>
+          </p>
+        </header>
+        {#if st}
+          {#each groups as g (g.label)}
+            <section aria-label={g.label || "Tools"}>
+              {#if g.label}<h2>{g.label}</h2>{/if}
+              <div class="cards">
+                {#each g.mods as m (m.id)}
+                  <button class="card" onclick={() => openModule(m)}>
+                    <span class="chead"><ModIcon data={m.iconData} size={22} /><b>{m.name}</b>{#if st.badges?.[m.id]}<span class="count">{st.badges[m.id]}</span>{/if}</span>
+                    <span class="cdesc">{blurb(m)}</span>
+                    <span class="ckeys">{#if keysOf(m.id).length}<span class="from">Anywhere:</span>{/if}{#each keysOf(m.id) as a}<span class="keys">{#each a.split("+") as k}<kbd>{k}</kbd>{/each}</span>{/each}</span>
+                  </button>
+                {/each}
+              </div>
+            </section>
+          {/each}
+          <p class="where">Your files: <code>{st.root}</code></p>
+        {/if}
       </div>
     {/if}
   </main>
@@ -244,10 +304,38 @@
     box-sizing: border-box;
   }
   .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    background: transparent;
+    border: 0;
+    color: var(--side-text);
     font-weight: 650;
     font-size: 16px;
     letter-spacing: 0.2px;
-    padding: 4px 8px 14px;
+    padding: 6px 10px 12px;
+    border-radius: 7px;
+    text-align: left;
+  }
+  .brand svg {
+    color: #7fa8ff;
+    flex: none;
+  }
+  .brand:hover span {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .group + .group {
+    margin-top: 10px;
+  }
+  .glabel {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--side-dim);
+    padding: 8px 10px 3px;
   }
   .items {
     flex: 1;
@@ -271,8 +359,12 @@
     background: rgba(255, 255, 255, 0.07);
   }
   .item.on {
-    background: var(--primary);
+    background: var(--primary-fill);
     color: #fff;
+  }
+  /* module icons are drawn in the accent colour: on the accent-coloured selected row they would vanish, so draw them white */
+  .item.on :global(img.ic) {
+    filter: brightness(0) invert(1);
   }
   .item.off {
     color: var(--side-dim);
@@ -289,18 +381,18 @@
   }
   .item small {
     margin-left: auto;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--side-dim);
   }
   .count {
-    background: var(--primary);
+    background: var(--primary-fill);
     color: var(--primary-text);
     border-radius: 9px;
     min-width: 18px;
     height: 18px;
     padding: 0 5px;
     box-sizing: border-box;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 650;
     line-height: 18px;
     text-align: center;
@@ -328,7 +420,7 @@
   }
   .none {
     color: var(--side-dim);
-    font-size: 12px;
+    font-size: 13px;
     padding: 6px 10px;
   }
   main {
@@ -343,7 +435,7 @@
     padding: 0 12px;
     display: flex;
     align-items: center;
-    font-size: 12px;
+    font-size: 13px;
     color: var(--dim);
   }
   .toast {
@@ -357,18 +449,130 @@
     }
   }
   .home {
-    padding: 36px;
+    max-width: 920px;
+    padding: 24px 36px 28px;
+  }
+  .eyebrow {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--dim);
   }
   .home h1 {
-    margin: 0 0 8px;
-    font-size: 22px;
+    margin: 0 0 2px;
+    font-size: 30px;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   }
-  kbd {
+  .lede {
+    margin: 0 0 12px;
+    font-size: 14px;
+    color: var(--dim);
+  }
+  .searchhint {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    margin: 0 0 8px;
+    padding: 9px 14px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--primary);
+    border-radius: 8px;
     background: var(--bg);
+    font-size: 14px;
+  }
+  .searchhint code {
+    white-space: nowrap;
+    background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 4px;
     padding: 0 5px;
+    font-size: 13px;
+  }
+  .keys {
+    display: inline-flex;
+    gap: 4px;
+    flex: none;
+  }
+  .home h2 {
+    margin: 18px 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    text-align: left;
+    padding: 11px 14px;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    transition: border-color 0.12s, box-shadow 0.12s;
+  }
+  .card:hover {
+    border-color: var(--primary);
+    box-shadow: 0 1px 0 var(--primary);
+  }
+  .chead {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 15px;
+  }
+  .chead .count {
+    margin-left: auto;
+  }
+  .cdesc {
+    color: var(--dim);
+    font-size: 13px;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .from {
     font-size: 12px;
+    color: var(--dim);
+    align-self: center;
+  }
+  .ckeys {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    min-height: 22px;
+  }
+  .where {
+    margin: 18px 0 0;
+    font-size: 13px;
+    color: var(--dim);
+    overflow-wrap: anywhere;
+  }
+  .where code {
+    font-size: 12px;
+  }
+  kbd {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: 0 6px;
+    font: 600 12px/20px "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
   }
   .veil {
     position: fixed;
@@ -416,7 +620,7 @@
   }
   .fine {
     color: var(--dim);
-    font-size: 12px;
+    font-size: 13px;
   }
   .row {
     display: flex;

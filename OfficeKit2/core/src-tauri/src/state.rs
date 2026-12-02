@@ -151,7 +151,7 @@ impl Core {
             portable,
             module_roots,
             start: Instant::now(),
-            autotest: std::env::var("OK_AUTOTEST").is_ok(),
+            autotest: cfg!(feature = "autotest") && std::env::var("OK_AUTOTEST").is_ok(),
             cache: Mutex::new(ManifestCache::default()),
             mods: Mutex::new(Vec::new()),
             settings: Mutex::new(settings),

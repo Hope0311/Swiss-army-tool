@@ -69,6 +69,10 @@ async function run() {
   const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
   let e4 = await errOf(ok.files.saveAs({ defaultName: "x.txt" }, "x"));
   add("4a. use a permission it never asked for (files:save)", !!e4 && e4.code === "permission-denied", e4 ? e4.code + ": " + e4.message : "it worked!");
+  e4 = await errOf(ok.files.pickFolder());
+  add("4a2. ask for a folder to save into without the files:save permission", !!e4 && e4.code === "permission-denied", e4 ? e4.code + ": " + e4.message : "it worked!");
+  e4 = await errOf(ok.files.saveInto("0123456789abcdef0123456789abcdef", "evil.txt", "x"));
+  add("4a3. save into a folder handle without the files:save permission", !!e4 && e4.code === "permission-denied", e4 ? e4.code + ": " + e4.message : "it worked!");
   e4 = await errOf(ok.notify("hi", "there"));
   add("4b. use a permission it asked for but the user did not approve (notify)", !!e4 && e4.code === "permission-denied" && /haven't approved/.test(e4.message), e4 ? e4.code + ": " + e4.message : "it worked!");
   e4 = await errOf(ok.clipboard.writeText("nosy was here"));

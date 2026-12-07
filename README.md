@@ -29,7 +29,6 @@ No server, no network access, no telemetry, no updater. A strict Content-Securit
 | `OfficeKit2/tools/okpack/` | Module checker / packer |
 | `OfficeKit2/docs/` | Module API and API-change notes |
 | `OfficeKit2/build-your-own-module.md` | Single-file guide for writing a module (also usable by an AI agent) |
-| `OfficeKit/` | OfficeKit 1.0 (legacy, kept for reference) |
 
 ## Build from source
 

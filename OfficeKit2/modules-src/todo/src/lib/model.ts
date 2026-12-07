@@ -58,6 +58,37 @@ export function parseQuickAdd(input: string, now: Date = new Date()): Understood
   return { title: p.text || text, due: null, time: null, star };
 }
 
+/** The quick pickers (date / time / important chips). Anything picked wins over what was typed; a time with no date means today. */
+export type Picks = { due?: string; time?: string; star?: boolean };
+
+export function mergePicks(u: Understood, p: Picks, now: Date = new Date()): Understood {
+  let due = p.due ?? u.due;
+  const time = p.time ?? u.time;
+  if (time && !due) due = ymdOf(now);
+  return { title: u.title, due, time: due ? time : null, star: u.star || !!p.star };
+}
+
+/** The date chips: today, tomorrow, the coming Saturday and next Monday. */
+export function quickDates(now: Date = new Date()): { label: string; ymd: string }[] {
+  const d0 = startOfDay(now);
+  const plus = (n: number) => ymdOf(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + n));
+  const sat = (6 - d0.getDay() + 7) % 7 || 7;
+  const mon = (8 - d0.getDay()) % 7 || 7;
+  return [
+    { label: "Today", ymd: plus(0) },
+    { label: "Tomorrow", ymd: plus(1) },
+    { label: "This weekend", ymd: plus(sat) },
+    { label: "Next week", ymd: plus(mon) },
+  ];
+}
+
+export const QUICK_TIMES = [
+  { label: "9 AM", hm: "09:00" },
+  { label: "12 PM", hm: "12:00" },
+  { label: "3 PM", hm: "15:00" },
+  { label: "6 PM", hm: "18:00" },
+];
+
 /** What was understood, in words, for the line under the box. */
 export function describeUnderstood(u: Understood, now: Date = new Date()): string {
   const bits: string[] = [];
@@ -107,6 +138,33 @@ export function viewTasks(tasks: Task[], view: View, now: Date): Task[] {
     case "done":
       return tasks.filter((t) => t.done).sort((a, b) => (b.completed ?? 0) - (a.completed ?? 0));
   }
+}
+
+// ---- filter and calendar
+
+export type Filter = { q: string; star: boolean; overdue: boolean };
+export const noFilter = (): Filter => ({ q: "", star: false, overdue: false });
+export const isFiltering = (f: Filter) => !!f.q.trim() || f.star || f.overdue;
+
+export function applyFilter(tasks: Task[], f: Filter, now: Date): Task[] {
+  const q = f.q.trim().toLowerCase();
+  return tasks.filter((t) => (!f.star || t.star) && (!f.overdue || isOverdue(t, now)) && (!q || t.title.toLowerCase().includes(q) || t.notes.toLowerCase().includes(q)));
+}
+
+/** Every day shown for a month, in whole weeks starting on Sunday. `month` is 0-11. */
+export function monthCells(year: number, month: number): string[] {
+  const first = new Date(year, month, 1);
+  const start = new Date(year, month, 1 - first.getDay());
+  const weeks = Math.ceil((first.getDay() + new Date(year, month + 1, 0).getDate()) / 7);
+  return Array.from({ length: weeks * 7 }, (_, i) => ymdOf(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)));
+}
+
+/** Tasks that have a due date, grouped by day, timed ones first in time order. */
+export function tasksByDay(tasks: Task[]): Map<string, Task[]> {
+  const m = new Map<string, Task[]>();
+  for (const t of tasks) if (t.due) (m.get(t.due) ?? m.set(t.due, []).get(t.due)!).push(t);
+  for (const l of m.values()) l.sort((a, b) => (a.time ?? "99").localeCompare(b.time ?? "99"));
+  return m;
 }
 
 export function counts(tasks: Task[], now: Date): Record<View, number> {

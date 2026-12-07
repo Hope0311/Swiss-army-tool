@@ -9,12 +9,14 @@ import {
   clearDone as clearDoneIn,
   emptyData,
   jobId,
+  mergePicks,
   normalize,
   parseQuickAdd,
   searchItems,
   setDone,
   taskJob,
   type Data,
+  type Picks,
   type Task,
 } from "./model";
 
@@ -63,8 +65,9 @@ export async function change(id: string[], fn: (tasks: Task[]) => Task[]): Promi
   return d;
 }
 
-export async function add(text: string, remind = false): Promise<Task | null> {
-  const u = parseQuickAdd(text, new Date());
+export async function add(text: string, remind = false, picks: Picks = {}): Promise<Task | null> {
+  const now = new Date();
+  const u = mergePicks(parseQuickAdd(text, now), picks, now);
   if (!u.title) return null;
   const id = newId();
   const d = await change([id], (tasks) => addTask(tasks, { id, title: u.title, due: u.due, time: u.time, star: u.star, remind: remind && !!u.time }, Date.now()));

@@ -1,0 +1,29 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+        working-directory: OfficeKit2/core
+      - run: npm run check
+        working-directory: OfficeKit2/core
+      - run: cargo test --lib
+        working-directory: OfficeKit2/core/src-tauri
+  modules:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        module: [contacts, images, notes, pdf, reminders, templates, todo]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: OfficeKit2/modules-src/${{ matrix.module }}
+      - run: npm test --if-present
+        working-directory: OfficeKit2/modules-src/${{ matrix.module }}

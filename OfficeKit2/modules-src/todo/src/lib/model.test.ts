@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  addTask, badgeCount, changedIds, clearDone, counts, describeUnderstood, dueLabel, emptyData, isOverdue, moveBefore, moveByKey, normalize, parseQuickAdd, searchItems, setDone, taskJob, viewTasks,
+  addTask, applyFilter, badgeCount, mergePicks, monthCells, noFilter, quickDates, tasksByDay, changedIds, clearDone, counts, describeUnderstood, dueLabel, emptyData, isOverdue, moveBefore, moveByKey, normalize, parseQuickAdd, searchItems, setDone, taskJob, viewTasks,
   type Task,
 } from "./model";
 
@@ -137,5 +137,42 @@ describe("undo", () => {
     const b = [mk("a"), mk("b", { done: true }), mk("d")];
     expect(changedIds(a, b).sort()).toEqual(["b", "c", "d"]);
     expect(changedIds(a, a)).toEqual([]);
+  });
+});
+
+describe("quick pickers", () => {
+  const u = parseQuickAdd("call Sam", now);
+  it("a picked date and time win over what was typed", () => {
+    expect(mergePicks(parseQuickAdd("call Sam tomorrow", now), { due: "2026-12-01", time: "15:00" }, now)).toMatchObject({ due: "2026-12-01", time: "15:00" });
+  });
+  it("a time with no date means today", () => {
+    expect(mergePicks(u, { time: "18:00" }, now)).toMatchObject({ due: "2026-11-25", time: "18:00" });
+  });
+  it("important adds to a typed !", () => {
+    expect(mergePicks(parseQuickAdd("!call Sam", now), {}, now).star).toBe(true);
+    expect(mergePicks(u, { star: true }, now).star).toBe(true);
+  });
+  it("date chips: today, tomorrow, the weekend and next Monday", () => {
+    expect(quickDates(now).map((d) => d.ymd)).toEqual(["2026-11-25", "2026-11-26", "2026-11-28", "2026-11-30"]);
+  });
+});
+
+describe("filter and calendar", () => {
+  const l = [mk("a", { title: "Pay rent", star: true, due: "2026-11-20" }), mk("b", { title: "Buy milk", notes: "oat" }), mk("c", { title: "Call Sam", due: "2026-11-30", time: "09:00" })];
+  it("filters by text, notes, importance and overdue", () => {
+    expect(applyFilter(l, { ...noFilter(), q: "MILK" }, now).map((t) => t.id)).toEqual(["b"]);
+    expect(applyFilter(l, { ...noFilter(), q: "oat" }, now).map((t) => t.id)).toEqual(["b"]);
+    expect(applyFilter(l, { ...noFilter(), star: true }, now).map((t) => t.id)).toEqual(["a"]);
+    expect(applyFilter(l, { ...noFilter(), overdue: true }, now).map((t) => t.id)).toEqual(["a"]);
+  });
+  it("a month is whole weeks starting Sunday", () => {
+    const c = monthCells(2026, 10);
+    expect(c[0]).toBe("2026-11-01");
+    expect(c.length).toBe(35);
+    expect(monthCells(2026, 7)[0]).toBe("2026-07-26");
+  });
+  it("groups tasks by day, timed ones in order", () => {
+    const m = tasksByDay([mk("x", { due: "2026-11-30", time: "15:00" }), mk("y", { due: "2026-11-30" }), mk("z", { due: "2026-11-30", time: "09:00" })]);
+    expect(m.get("2026-11-30")!.map((t) => t.id)).toEqual(["z", "x", "y"]);
   });
 });

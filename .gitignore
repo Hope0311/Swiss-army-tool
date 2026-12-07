@@ -28,3 +28,28 @@ quality/runs/
 quality/logs/
 
 quality/
+
+# --- OfficeKit open-source hygiene ---
+node_modules/
+target/
+dist/
+test-run/
+*.log
+.env
+.claude/
+.agents/
+skills-lock.json
+/*.jpg
+
+# internal / test-only (kept locally, not published)
+OfficeKit2/modules/nosy/
+OfficeKit2/modules/freeze/
+OfficeKit2/modules/sample/
+OfficeKit2/spike/
+reference_docs/
+phase-*-brief.md
+OfficeKit-*.md
+RESULTS-phase*.md
+**/phase-*-brief.md
+
+!OfficeKit2/release/*.exe

@@ -53,3 +53,6 @@ RESULTS-phase*.md
 **/phase-*-brief.md
 
 !OfficeKit2/release/*.exe
+
+# OfficeKit 1.0 (removed from repo)
+/OfficeKit/

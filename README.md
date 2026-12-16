@@ -1,6 +1,6 @@
 # OfficeKit
 
-A small, fast, **fully offline** Windows toolkit for everyday office work. It lives in the system tray and is built as a tiny core plus **modules** (tools) that each run in their own sealed window with only the permissions you approve.
+A small, fast, **fully offline** Windows toolkit for everyday office work. It lives in the system tray and always can be called with shortcuts of your choice and is built as a tiny core plus **modules** (tools) that each run in their own sealed window with only the permissions you approve. You can now build a swiss army knife that suits you the best.
 
 ![Home](OfficeKit2/docs/screenshots/home-dark.png)
 

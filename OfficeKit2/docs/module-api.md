@@ -311,7 +311,7 @@ Things the build already takes care of: scripts are separate files (no inline `<
 
 A project's `package.json` says where the build goes: `"okpack": { "out": "dist" }`.
 
-`okpack` finds OfficeKit's program in `OfficeKit2/core/src-tauri/target/release` (or `fast`, `debug`; the newest wins). Use `--exe <path>` or the `OKPACK_EXE` environment variable to point somewhere else. You can also run the checker yourself:
+`okpack` finds OfficeKit's program in `OfficeKit2/core/src-tauri/target/release` (or `fast`, `debug`; the newest wins), and otherwise uses the ready-made `OfficeKit2/release/OfficeKit2.exe`, so you don't need Rust to check a module. Use `--exe <path>` or the `OKPACK_EXE` environment variable to point somewhere else. You can also run the checker yourself:
 
 ```
 officekit2-core.exe --check-module C:\path\to\my-tool
@@ -326,4 +326,4 @@ In a **development build** of OfficeKit (never in a release build) the core watc
 - **Idle unload.** A module's window is closed after it has been out of sight for the idle time (default 10 minutes; Settings → General). It comes back fresh when opened. Keep anything important in `ok.storage`.
 - **Pop-ups.** A pop-up page is a separate window from the main page. They don't share variables; share through storage, files and `ok.broadcast`.
 - **Updating a module.** Replace the files and bump `version`. If the new version asks for more permissions, the user is asked again.
-- **Examples.** `OfficeKit2/modules/sample` uses everything above. `OfficeKit2/modules/nosy` tries to break the rules and must always say PASS. `OfficeKit2/templates/module-basic` is the smallest working module, `OfficeKit2/templates/module-svelte` is the Svelte starter, `OfficeKit2/modules-src/notes` is a real tool, and `modules-src/images` and `modules-src/pdf` show batch work (workers, WebAssembly, saving into a chosen folder). Every change to this API is written down with its reason in `OfficeKit2/docs/api-changes.md`.
+- **Examples.** `OfficeKit2/templates/module-basic` is the smallest working module, `OfficeKit2/templates/module-svelte` is the Svelte starter, `OfficeKit2/modules-src/notes` is a real tool, and `modules-src/images` and `modules-src/pdf` show batch work (workers, WebAssembly, saving into a chosen folder). Every change to this API is written down with its reason in `OfficeKit2/docs/api-changes.md`.

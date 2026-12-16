@@ -16,6 +16,7 @@ This one file is everything you need to make a new tool ("module") for OfficeKit
    - Or open OfficeKit and go to **Settings → Modules → Open modules folder**.
 4. In OfficeKit, go to **Settings → Modules**, press **Reload modules**, then **Turn on**. OfficeKit lists what the tool is asking to do. Press **Allow**.
 5. Your tool is now in the sidebar. If something is wrong, it shows as **Broken** with the reason in plain English. Paste that reason back to the agent and it can fix it.
+6. Optional double check: open a Command Prompt in the folder where `OfficeKit2.exe` is and run `OfficeKit2.exe --check-module "C:\path\to\my-tool"`. It uses the same rules as OfficeKit and lists anything wrong in plain English.
 
 To update a tool, replace its files, raise the `version` in `module.json`, and turn the module off and on again. To remove a tool, delete its folder.
 
@@ -97,6 +98,7 @@ OfficeKit is **strict**. An unknown field, a typo or a wrong value makes the mod
 | `api` | yes | Always `1`. |
 | `author` | no | Up to 80 characters. Shown in the permission prompt. |
 | `description` | no | Up to 300 characters. |
+| `group` | no | Up to 30 characters. A heading the tool is listed under in the sidebar and on Home, for example `Capture`, `Look up` or `Files` (the built-in tools use these). Tools with the same text sit together. Leave it out to list the tool with the other ungrouped tools. |
 | `icon` | no | A file inside the folder. |
 | `permissions` | no | A list from the [permissions table](#3-permissions). Listing a permission twice, or an unknown one, is an error. |
 | `uses` | no | Data read from another module, as `"module-id/share-id"`, up to 8. Approved like a permission. See [Shared data](#shared-data-between-modules). |
@@ -139,9 +141,9 @@ The setting `key` uses letters, digits, `_` and `-`, up to 40 characters.
 
 Pick something else to avoid clashes:
 
-- **Hotkeys:** `Ctrl+Alt+Space` (Quick Search), `Ctrl+Alt+N`, `Ctrl+Alt+R`, `Ctrl+Alt+D`, `Ctrl+Alt+T`, `Ctrl+Alt+C`, `Ctrl+Alt+S`.
+- **Hotkeys:** `Ctrl+Alt+Space` (Quick Search), `Ctrl+Alt+N` (Notes), `Ctrl+Alt+R` (Reminders), `Ctrl+Alt+D` (To-do), `Ctrl+Alt+T` (Templates), `Ctrl+Alt+C` (Contacts).
   If a hotkey is already taken, OfficeKit tells the person and they can choose another one.
-- **Typed-command prefixes:** `n`, `r`, `t`, `td`.
+- **Typed-command prefixes:** `n` (Notes), `r` and `t` (Reminders), `td` (To-do).
   If two modules want the same prefix, the module whose id comes first alphabetically keeps it.
 
 ---
@@ -155,7 +157,7 @@ A module can use a permission only if it is **listed in `module.json` and approv
 | `clipboard` | Read and copy text on your clipboard | `ok.clipboard.*` |
 | `search` | Add its own items to Quick Search | `ok.search.publish` |
 | `files:pick` | Ask you to choose files, then read the ones you choose | `ok.files.pick`, `ok.files.readPicked` |
-| `files:save` | Ask you where to save a file, then save it there | `ok.files.saveAs` |
+| `files:save` | Ask you where to save files (or which folder to save them in), then save them there | `ok.files.saveAs`, `ok.files.pickFolder`, `ok.files.saveInto` |
 | `notify` | Show Windows notifications | `ok.notify` |
 | `schedule` | Show reminders and alerts at times it sets, even when OfficeKit is in the background | `ok.schedule.*` (alerts include a Windows notification, so `notify` isn't needed for them) |
 | `email` | Start an email in your email app | `ok.os.email` |
@@ -237,6 +239,8 @@ Every call returns a **Promise**. If a call fails, it rejects with `{ code, mess
 | `ok.files.pick({multiple?, filters?})` | `files:pick` | Shows the Windows Open dialog. Returns `[{handle, name, size}]`, or `[]` if cancelled. `filters` is `[{name: "Images", extensions: ["png", "jpg"]}]`. |
 | `ok.files.readPicked(handle, {as?})` | `files:pick` | Reads a picked file. The default is bytes (`Uint8Array`). Use `{as: "text"}` for a string. The real path is never revealed. |
 | `ok.files.saveAs({defaultName?, filters?}, data)` | `files:save` | Shows the Save dialog and writes `data`. Returns `{saved, name?}`. |
+| `ok.files.pickFolder()` | `files:save` | Shows the Windows folder dialog. Returns `{handle, name}`, or `null` if cancelled. The module can only **save into** that folder, never read or list it, and never learns the real path. |
+| `ok.files.saveInto(folderHandle, name, data)` | `files:save` | Saves `data` as `name` in a folder from `pickFolder`. `name` is one plain file name (no folders, no `.exe`, `.bat`, `.lnk` or other program types). An existing file is **never replaced**: the new one is called `name (2).ext`. Returns `{name}`, the name it really got. Up to 100 MB. Use it to save many results at once (see [recipe E](#e-open-a-file-and-save-a-result)). |
 | `ok.notify(title, body?)` | `notify` | Shows a Windows notification. |
 | `ok.schedule.set(job)` / `ok.schedule.cancel(id)` / `ok.schedule.list()` | `schedule` | Alerts at set times, even when the module isn't open. See [recipe F](#f-reminders-that-fire-on-time). |
 | `ok.os.email(address, {subject?})` | `email` | Opens the email app with a new message to **one plain address**. |
@@ -445,6 +449,18 @@ const { saved, name } = await ok.files.saveAs(
 if (saved) ok.ui.toast(`Saved ${name}`);
 ```
 
+To save **many** results (a batch), ask for a folder once and save each file into it:
+
+```js
+// needs "files:save"
+const folder = await ok.files.pickFolder();
+if (!folder) return;                               // cancelled
+for (const r of results) {
+  const { name } = await ok.files.saveInto(folder.handle, r.name, r.bytes);
+}
+ok.ui.toast(`Saved ${results.length} files in ${folder.name}`);
+```
+
 For binary files (images, PDFs), `readPicked` returns a `Uint8Array` by default. Process it with a bundled library or a canvas, and pass a `Uint8Array` to `saveAs`. Do heavy work in a Web Worker (`new Worker("worker.js")`) so the page stays responsive.
 
 ### F. Reminders that fire on time
@@ -523,7 +539,7 @@ Svelte, React or Vue work if the **built output** follows the rules in section 4
 Say so honestly if the person's idea needs one of these:
 
 - Use the internet (no web requests, APIs or online services).
-- Read or write the person's files without them picking the file in a dialog. There's no folder watching and no "save into this folder" yet.
+- Read the person's files without them picking each file in a dialog. A folder chosen with `ok.files.pickFolder()` can be saved into, but never read or listed. There's no folder watching.
 - Run programs, open other apps (except starting an email), or control other windows.
 - Read other modules' data, except through an approved share.
 - Run native code, `.exe` files or `.dll` files. A module is web files only, and WebAssembly is fine.
@@ -533,7 +549,7 @@ Say so honestly if the person's idea needs one of these:
 ## 9. Checklist before you hand it over
 
 - [ ] Folder name equals `id`. The `id` uses lowercase letters, digits and `-` only.
-- [ ] `module.json` has `id`, `name`, `version` (x.y.z) and `api: 1`, and **no fields beyond those in this guide**.
+- [ ] `module.json` has `id`, `name`, `version` (x.y.z) and `api: 1`, and **no fields beyond those in this guide**. Every field and id has the right type and length.
 - [ ] Every `entry` and the `icon` file exist, with paths relative to the folder.
 - [ ] Every hotkey with `popup` points at a real pop-up id.
 - [ ] Every `ok.*` call that needs a permission has that permission listed, and nothing extra is listed.

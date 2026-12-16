@@ -16,7 +16,7 @@ A ready-to-build OfficeKit 2.0 module. The **source** is here; the **build outpu
    The build checks the module with OfficeKit's own rules and tells you in plain English what is wrong, if anything.
 4. Start OfficeKit, open **Settings → Modules → Reload modules**, press **Turn on** next to your module, then **Allow**. It appears in the sidebar.
 
-`okpack` needs OfficeKit's program once to check modules. If it says it can't find it, build OfficeKit (`cd OfficeKit2/core`, `npm run tauri build -- --no-bundle`) or set `OKPACK_EXE` to the path of `officekit2-core.exe`.
+`okpack` checks modules with OfficeKit's own program. It uses your own build if there is one, otherwise the ready-made `OfficeKit2/release/OfficeKit2.exe`. If it says it can't find it, build OfficeKit (`cd OfficeKit2/core`, `npm run tauri build -- --no-bundle`) or set `OKPACK_EXE` to the path of `officekit2-core.exe`.
 
 ## While you work
 

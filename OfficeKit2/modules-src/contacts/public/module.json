@@ -1,0 +1,34 @@
+{
+  "id": "contacts",
+  "name": "Contacts",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "Ivan",
+  "description": "Your people, found instantly: copy an email or phone number, or start an email, in a keystroke. Ctrl+Alt+C from anywhere.",
+  "group": "Look up",
+  "icon": "icon.svg",
+  "permissions": [
+    "clipboard",
+    "search",
+    "email",
+    "files:pick",
+    "files:save"
+  ],
+  "contributes": {
+    "pages": [
+      { "id": "main", "title": "Contacts", "entry": "index.html" }
+    ],
+    "hotkeys": [
+      { "id": "quick", "title": "Find a contact", "default": "Ctrl+Alt+C", "popup": "quick" }
+    ],
+    "popups": [
+      { "id": "quick", "entry": "quick.html", "width": 600, "height": 400 }
+    ],
+    "shares": [
+      { "id": "people", "title": "names, companies and emails", "fields": ["name", "company", "email"] }
+    ],
+    "settings": [
+      { "key": "relationships", "label": "Relationship choices (separated by commas)", "type": "text", "default": "Client, Supplier, Colleague, Friend, Other" }
+    ]
+  }
+}

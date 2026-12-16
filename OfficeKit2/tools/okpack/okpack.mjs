@@ -32,12 +32,16 @@ function die(msg, code = 1) {
   process.exit(code);
 }
 
-/** Find officekit2-core.exe: --exe, $OKPACK_EXE, then the usual build folders of this repository. */
+/** Find officekit2-core.exe: --exe, $OKPACK_EXE, the usual build folders of this repository, then OfficeKit2/release/OfficeKit2.exe. */
 export function findExe(explicit) {
   const core = join(here, "..", "..", "core", "src-tauri", "target");
   const candidates = [explicit, process.env.OKPACK_EXE, join(core, "release", "officekit2-core.exe"), join(core, "fast", "officekit2-core.exe"), join(core, "debug", "officekit2-core.exe")].filter(Boolean);
   const found = candidates.filter((p) => existsSync(p));
-  if (!found.length) return null;
+  if (!found.length) {
+    // no build of your own: fall back to the ready-made program committed in OfficeKit2/release
+    const shipped = join(here, "..", "..", "release", "OfficeKit2.exe");
+    return existsSync(shipped) ? shipped : null;
+  }
   // the newest build wins (so a fresh debug build beats an old release one)
   return found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 }

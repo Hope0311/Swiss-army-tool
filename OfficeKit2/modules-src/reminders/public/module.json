@@ -1,0 +1,29 @@
+{
+  "id": "reminders",
+  "name": "Reminders & Timers",
+  "version": "0.1.0",
+  "api": 1,
+  "author": "Ivan",
+  "description": "Plain-English reminders and countdown timers that go off on time, even when OfficeKit is in the background. Ctrl+Alt+R, or type “r 3pm call Ahmad” or “t 10” in Quick Search.",
+  "group": "Capture",
+  "icon": "icon.svg",
+  "permissions": [
+    "schedule",
+    "search"
+  ],
+  "contributes": {
+    "pages": [
+      { "id": "main", "title": "Reminders & Timers", "entry": "index.html" }
+    ],
+    "commands": [
+      { "id": "remind", "title": "New reminder", "prefix": "r", "entry": "headless.html" },
+      { "id": "timer", "title": "Start a timer", "prefix": "t", "entry": "headless.html" }
+    ],
+    "hotkeys": [
+      { "id": "quick", "title": "Quick reminder", "default": "Ctrl+Alt+R", "popup": "quick" }
+    ],
+    "popups": [
+      { "id": "quick", "entry": "quick.html", "width": 560, "height": 190 }
+    ]
+  }
+}
